@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.scrapeguys/mcp",
+  "title": "ScrapeGuys",
+  "description": "Live flight fares, hotel rates and travel data from real platforms, for your AI agent.",
+  "version": "1.0.0",
+  "websiteUrl": "https://scrapeguys.com/docs/mcp",
+  "repository": {
+    "url": "https://github.com/scrapeguys/scrapeguys-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.scrapeguys.com/api/v1/mcp/",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "\"Bearer \" followed by your ScrapeGuys MCP key, from the ScrapeGuys portal (MCP connector).",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

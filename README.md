@@ -1,0 +1,99 @@
+# ScrapeGuys MCP server
+
+<img src="assets/scrapeguys-icon-512.png" alt="ScrapeGuys" width="72" align="right">
+
+Live travel-pricing data for AI assistants, over the [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
+
+The server gives your assistant these tools:
+
+- flight fares by route and date;
+- hotel room rates on the major OTAs;
+- hotels × OTAs × dates rate-shopping grids;
+- Google Hotels' price per booking site;
+- hotel discovery and hotel details.
+
+Each tool runs a live scrape on your ScrapeGuys account and returns a structured result. Every price states its currency, price basis and tax status.
+
+This repository holds the server's public listing: this README and [`server.json`](server.json) for the [MCP Registry](https://registry.modelcontextprotocol.io). The server itself is hosted by ScrapeGuys, so there is nothing to install or run.
+
+| | |
+|---|---|
+| Server URL | `https://api.scrapeguys.com/api/v1/mcp/` |
+| Transport | Streamable HTTP |
+| Authentication | Your personal connector URL (`…/mcp/?key=mcp_…`), or the same key as `Authorization: Bearer mcp_…` |
+| Full guide | https://scrapeguys.com/docs/mcp |
+
+## Get your connector URL
+
+1. Sign in to the [ScrapeGuys dashboard](https://api.scrapeguys.com/portal/), or create a free account there.
+2. Open **MCP connector** and press **Turn on**. Turning it on costs nothing.
+3. Copy **Your connector URL**.
+
+The URL is a secret, like a password: anyone who has it can run scrapes on your credits. Keep it out of shared documents, screenshots and code repositories. If it leaks, press **Generate a new URL** on the same page; the old URL stops working at once.
+
+## Connect your app
+
+Use the setup for your app; you need only one.
+
+**Claude (web and desktop app).** Open **Settings → Connectors → Add custom connector**. Name it ScrapeGuys, paste your connector URL as the server URL, leave the OAuth fields blank, and add it. On a Team or Enterprise plan, an owner of the organization may have to add it first.
+
+**Claude Desktop, through its config file** (for a plan without *Add custom connector*; needs Node.js). Add this to `claude_desktop_config.json` and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "scrapeguys": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "YOUR-CONNECTOR-URL"]
+    }
+  }
+}
+```
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http scrapeguys "YOUR-CONNECTOR-URL"
+```
+
+Keep the quotes. Add `--scope user` to use it in every project. Do not use `--scope project`, which writes the URL into `.mcp.json`, a file meant to be committed.
+
+**Cursor, VS Code, ChatGPT and other clients:** see [the guide](https://scrapeguys.com/docs/mcp#connect). A client that takes headers can use the server URL with `Authorization: Bearer YOUR-KEY`, where the key is the part of your connector URL after `key=`.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `list_sources` | Which hotel OTAs and flight sources your account covers, and its per-minute rate limit. Free. |
+| `check_usage` | Credit balance, the credit cost of each operation, rate limit and daily usage. Free. |
+| `search_flights` | Live fares on a route for up to 10 departure dates, on MakeMyTrip, Cleartrip or Google Flights. |
+| `get_fare_families` | The fare families (Saver, Flexi, …) and their fares for one itinerary. |
+| `get_hotel_rates` | Public room rates for one hotel on one OTA for one stay. |
+| `get_google_hotel_prices` | Each booking site's price on Google Hotels for one hotel and stay. |
+| `rate_shop` | The cheapest rate per hotel × OTA × arrival date, 100 cells per answer. |
+| `search_destination` | Bookable hotels in a destination on Booking.com for one stay, cheapest first. |
+| `get_hotel_details` | One hotel's profile and room catalogue on an OTA. No prices. |
+| `resolve_hotel` | Turns a hotel name and city, or a Google Place ID, into the OTA's hotel id. |
+| `get_pending_result` | Collects a scrape that outlived its wait, or the next page of a rate shop. Free. |
+| `list_models`, `describe_model`, `query_records`, `get_record`, `aggregate_records` | Read your own account's calls and usage. Free. |
+
+Every tool is read-only: none books, buys or changes anything on a travel site.
+
+## Credits
+
+- **Credits:** a tool call that runs a scrape spends credits on your account, at the same rates as the same call to the [ScrapeGuys API](https://scrapeguys.com/docs). A flight search spends them for each departure date, and a rate shop for each cell of its grid.
+- **Rate limit:** tool calls share your per-minute limit with your own API traffic.
+- **Out of credits:** a call your balance cannot cover is refused. It submits nothing and costs nothing.
+- **Free plan:** 1,000 credits, a one-time allowance with no card needed. Paid plans are on the [pricing page](https://scrapeguys.com/pricing).
+
+## Privacy
+
+The server receives each tool call your assistant makes, meaning the tool and its arguments (for example a route and dates). It does not receive the rest of your conversation. Calls are logged like any API request, to run the service and to show you your usage and bill it. Every call is listed under **Recent calls** in your dashboard. See the [privacy policy](https://scrapeguys.com/privacy).
+
+## Support
+
+Questions, a tool that does not behave as described, or a source you need: [contact us](https://scrapeguys.com/contact).
+
+## License
+
+This README and `server.json` are under the [MIT License](LICENSE). The ScrapeGuys name and logo in `assets/` are not covered by it. Use of the service is subject to the ScrapeGuys [terms](https://scrapeguys.com/terms).
