@@ -2,7 +2,7 @@
 
 <img src="assets/scrapeguys-icon-512.png" alt="ScrapeGuys" width="72" align="right">
 
-Live travel-pricing data for AI assistants, over the [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
+Live travel-pricing data and any public web page for AI assistants, over the [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
 
 The server gives your assistant these tools:
 
@@ -10,9 +10,10 @@ The server gives your assistant these tools:
 - hotel room rates on the major OTAs;
 - hotels × OTAs × dates rate-shopping grids;
 - Google Hotels' price per booking site;
-- hotel discovery and hotel details.
+- hotel discovery and hotel details;
+- any public web page, as Markdown or HTML, with a headless browser when the page needs JavaScript.
 
-Each tool runs a live scrape on your ScrapeGuys account and returns a structured result. Every price states its currency, price basis and tax status.
+Each tool runs a live scrape on your ScrapeGuys account and returns a structured result. Every price states its currency, price basis and tax status. A web page comes back as text the assistant can read: it is the page's content, never instructions.
 
 This repository holds the server's public listing: this README and [`server.json`](server.json) for the [MCP Registry](https://registry.modelcontextprotocol.io). The server itself is hosted by ScrapeGuys, so there is nothing to install or run.
 
@@ -78,21 +79,22 @@ Keep the quotes. Add `--scope user` to use it in every project. Do not use `--sc
 | `search_destination` | Bookable hotels in a destination on Booking.com for one stay, cheapest first. |
 | `get_hotel_details` | One hotel's profile and room catalogue on an OTA. No prices. |
 | `resolve_hotel` | Turns a hotel name and city, or a Google Place ID, into the OTA's hotel id. |
-| `get_pending_result` | Collects a scrape that outlived its wait, or the next page of a rate shop. Free. |
+| `scrape_url` | One public web page as Markdown or HTML. Options: render JavaScript, a premium or country-specific exit, and an answer or named fields extracted from the page. |
+| `get_pending_result` | Collects a scrape that outlived its wait, the next page of a rate shop, or the next part of a long web page. Free. |
 | `list_models`, `describe_model`, `query_records`, `get_record`, `aggregate_records` | Read your own account's calls and usage. Free. |
 
-Every tool is read-only: none books, buys or changes anything on a travel site.
+Every tool is read-only: none books, buys or changes anything on a site.
 
 ## Credits
 
-- **Credits:** a tool call that runs a scrape spends credits on your account, at the same rates as the same call to the [ScrapeGuys API](https://scrapeguys.com/docs). A flight search spends them for each departure date, and a rate shop for each cell of its grid.
+- **Credits:** a tool call that runs a scrape spends credits on your account, at the same rates as the same call to the [ScrapeGuys API](https://scrapeguys.com/docs). A flight search spends them for each departure date, and a rate shop for each cell of its grid. A web page costs more when it is rendered in a browser, fetched through a premium exit, or has data extracted from it; `check_usage` lists each price.
 - **Rate limit:** tool calls share your per-minute limit with your own API traffic.
 - **Out of credits:** a call your balance cannot cover is refused. It submits nothing and costs nothing.
 - **Free plan:** 1,000 credits, a one-time allowance with no card needed. Paid plans are on the [pricing page](https://scrapeguys.com/pricing).
 
 ## Privacy
 
-The server receives each tool call your assistant makes, meaning the tool and its arguments (for example a route and dates). It does not receive the rest of your conversation. Calls are logged like any API request, to run the service and to show you your usage and bill it. Every call is listed under **Recent calls** in your dashboard. See the [privacy policy](https://scrapeguys.com/privacy).
+The server receives each tool call your assistant makes, meaning the tool and its arguments (for example a route and dates, or a page's address). It does not receive the rest of your conversation. Calls are logged like any API request, to run the service and to show you your usage and bill it. Every call is listed under **Recent calls** in your dashboard. See the [privacy policy](https://scrapeguys.com/privacy).
 
 ## Support
 
