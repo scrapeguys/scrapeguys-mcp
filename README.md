@@ -18,24 +18,28 @@ This repository holds the server's public listing: this README and [`server.json
 
 | | |
 |---|---|
-| Server URL | `https://api.scrapeguys.com/api/v1/mcp/` |
+| Server URL | `https://api.scrapeguys.com/mcp`: you sign in with your ScrapeGuys account (OAuth) |
+| Server URL for a key | `https://api.scrapeguys.com/api/v1/mcp/`: your personal connector URL (`…/mcp/?key=mcp_…`), or the same key as `Authorization: Bearer mcp_…` |
 | Transport | Streamable HTTP |
-| Authentication | Your personal connector URL (`…/mcp/?key=mcp_…`), or the same key as `Authorization: Bearer mcp_…` |
 | Full guide | https://scrapeguys.com/docs/mcp |
 
-## Get your connector URL
+## Connect your app
+
+Use the setup for your app; you need only one.
+
+**Claude (web and desktop app): sign in.** Open **Settings → Connectors → Add custom connector**. Name it ScrapeGuys, enter `https://api.scrapeguys.com/mcp` as the server URL, leave the OAuth client ID and secret blank, and add it. Then press **Connect**: ScrapeGuys opens in your browser, you sign in (or create a free account) and press **Approve**. There is no key to copy or keep safe. On a Team or Enterprise plan, an owner of the organization may have to add the connector first.
+
+Every app you approved is listed under **MCP connector → Apps signed in with your account** in the [ScrapeGuys dashboard](https://api.scrapeguys.com/portal/), where you can sign it out at any time. Removing the connector in Claude does not sign it out on ScrapeGuys; signing it out there does.
+
+### Apps that use a connector URL
+
+For an app that cannot sign in, use your personal connector URL:
 
 1. Sign in to the [ScrapeGuys dashboard](https://api.scrapeguys.com/portal/), or create a free account there.
 2. Open **MCP connector** and press **Turn on**. Turning it on costs nothing.
 3. Copy **Your connector URL**.
 
 The URL is a secret, like a password: anyone who has it can run scrapes on your credits. Keep it out of shared documents, screenshots and code repositories. If it leaks, press **Generate a new URL** on the same page; the old URL stops working at once.
-
-## Connect your app
-
-Use the setup for your app; you need only one.
-
-**Claude (web and desktop app).** Open **Settings → Connectors → Add custom connector**. Name it ScrapeGuys, paste your connector URL as the server URL, leave the OAuth fields blank, and add it. On a Team or Enterprise plan, an owner of the organization may have to add it first.
 
 **Claude Desktop, through its config file** (for a plan without *Add custom connector*; needs Node.js). Add this to `claude_desktop_config.json` and restart Claude Desktop:
 
@@ -58,7 +62,7 @@ claude mcp add --transport http scrapeguys "YOUR-CONNECTOR-URL"
 
 Keep the quotes. Add `--scope user` to use it in every project. Do not use `--scope project`, which writes the URL into `.mcp.json`, a file meant to be committed.
 
-**Cursor, VS Code, ChatGPT and other clients:** see [the guide](https://scrapeguys.com/docs/mcp#connect). A client that takes headers can use the server URL with `Authorization: Bearer YOUR-KEY`, where the key is the part of your connector URL after `key=`.
+**Cursor, VS Code, ChatGPT and other clients:** see [the guide](https://scrapeguys.com/docs/mcp#connect). A client that takes headers can use `https://api.scrapeguys.com/api/v1/mcp/` with `Authorization: Bearer YOUR-KEY`, where the key is the part of your connector URL after `key=`.
 
 ## Tools
 

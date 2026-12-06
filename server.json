@@ -3,13 +3,17 @@
   "name": "com.scrapeguys/mcp",
   "title": "ScrapeGuys",
   "description": "Live flight fares, hotel rates and travel data from real platforms, for your AI agent.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "websiteUrl": "https://scrapeguys.com/docs/mcp",
   "repository": {
     "url": "https://github.com/scrapeguys/scrapeguys-mcp",
     "source": "github"
   },
   "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.scrapeguys.com/mcp"
+    },
     {
       "type": "streamable-http",
       "url": "https://api.scrapeguys.com/api/v1/mcp/",
