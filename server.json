@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.scrapeguys/mcp",
   "title": "ScrapeGuys",
-  "description": "Live flight fares, hotel rates and travel data from real platforms, for your AI agent.",
-  "version": "1.2.0",
+  "description": "Live flight fares, hotel rates, travel data and any web page, for your AI agent.",
+  "version": "1.3.0",
   "websiteUrl": "https://scrapeguys.com/docs/mcp",
   "icons": [
     {
