@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "scrapeguys": {
+      "type": "http",
+      "url": "https://api.scrapeguys.com/mcp"
+    }
+  }
+}

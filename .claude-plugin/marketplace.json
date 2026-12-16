@@ -1,0 +1,15 @@
+{
+  "name": "scrapeguys",
+  "description": "The ScrapeGuys plugin: the hosted ScrapeGuys MCP server, signed in with your ScrapeGuys account.",
+  "owner": {
+    "name": "ScrapeGuys",
+    "url": "https://scrapeguys.com"
+  },
+  "plugins": [
+    {
+      "name": "scrapeguys",
+      "source": "./",
+      "description": "Live flight fares, hotel rates, travel data and any web page for your AI agent, through the hosted ScrapeGuys MCP server. Sign in with your ScrapeGuys account."
+    }
+  ]
+}

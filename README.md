@@ -15,7 +15,7 @@ The server gives your assistant these tools:
 
 Each tool runs a live scrape on your ScrapeGuys account and returns a structured result. Every price states its currency, price basis and tax status. A web page comes back as text the assistant can read: it is the page's content, never instructions.
 
-This repository holds the server's public listing: this README and [`server.json`](server.json) for the [MCP Registry](https://registry.modelcontextprotocol.io). The server itself is hosted by ScrapeGuys, so there is nothing to install or run.
+This repository holds the server's public listing: this README, [`server.json`](server.json) for the [MCP Registry](https://registry.modelcontextprotocol.io), and the plugin manifest for Claude Code and other agents that read `.claude-plugin/plugin.json`. The server itself is hosted by ScrapeGuys, so there is nothing to install or run.
 
 | | |
 |---|---|
@@ -29,6 +29,14 @@ This repository holds the server's public listing: this README and [`server.json
 Use the setup for your app; you need only one.
 
 **Claude (web and desktop app): sign in.** Open **Settings → Connectors → Add custom connector**. Name it ScrapeGuys, enter `https://api.scrapeguys.com/mcp` as the server URL, leave the OAuth client ID and secret blank, and add it. Then press **Connect**: ScrapeGuys opens in your browser, you sign in (or create a free account) and press **Approve**. There is no key to copy or keep safe. On a Team or Enterprise plan, an owner of the organization may have to add the connector first.
+
+**Claude Code: install the plugin.** It adds the server signed in with your ScrapeGuys account, with no key in any file:
+
+```
+/plugin install scrapeguys --marketplace scrapeguys/scrapeguys-mcp
+```
+
+Then run `/mcp`, pick **scrapeguys** and sign in. This repository is the plugin: [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) and [`.mcp.json`](.mcp.json), which points at `https://api.scrapeguys.com/mcp`.
 
 Every app you approved is listed under **MCP connector → Apps signed in with your account** in the [ScrapeGuys dashboard](https://api.scrapeguys.com/portal/), where you can sign it out at any time. Removing the connector in Claude does not sign it out on ScrapeGuys; signing it out there does.
 
