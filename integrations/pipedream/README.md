@@ -23,7 +23,7 @@ components/scrapeguys/
     └── get-job-result/            Get Job Result (free)
 ```
 
-Every action is version `0.0.1`, `type: "action"`, `ai: "optimized"`, with `annotations`
+Every action is version `0.0.2`, `type: "action"`, `ai: "optimized"`, with `annotations`
 (`readOnlyHint: true`, `destructiveHint: false`, `openWorldHint: true`) and a description that
 ends with a link to the ScrapeGuys docs, as Pipedream's component guidelines require.
 
@@ -36,6 +36,17 @@ if the workflow's timeout is raised). The result is
 `{done, job_id, job_type, status, outcome, failure_reason, job}`, where `job` is the API's full
 answer. If the job is still running it returns `done: false` with the `job_id` and `job_type`,
 and **Get Job Result** collects it. Polling is free; only the submit is billed.
+
+The submit, its retries and the polls share one deadline: **Max Wait Seconds**, or 10 seconds
+if that is less. Each request times out after 20 seconds, or sooner if less time is left. A
+submit that gets no answer, a 5xx or a 429 is tried up to three times, and one that gets a 409
+(the first copy of the same request is still being created) until the deadline, every attempt
+with the same `Idempotency-Key`, so these retries never create a second job. The key lasts one
+run of the step: re-running the step, or a workflow retry, sends a new key and so submits (and
+bills) a new job. Once the job is accepted, a status check that gets no answer, a 429 or a 5xx
+is tried again within the deadline; if it still fails, the action returns `done: false` with
+the `job_id` and a `note` instead of an error, so the job can still be collected. A 401, 403 or
+404 on a status check is an error that names the job.
 
 ## Assumptions to confirm when Pipedream registers the app
 
@@ -91,7 +102,7 @@ These are also in the [integrations README](../README.md#pipedream).
    account. Each search action costs ScrapeGuys credits; Check Usage is free.
 8. **Open the pull request** against `master` at
    <https://github.com/PipedreamHQ/pipedream/compare>, titled e.g. "ScrapeGuys: new actions".
-   Fill in the template: versions are `0.0.1`, and tick "The app updated in this PR is already
+   Fill in the template: versions are `0.0.2`, and tick "The app updated in this PR is already
    integrated" with a link to the app request issue.
 9. **Review:** CodeRabbit reviews the pull request automatically. Reply to each of its
    comments (Pipedream asks contributors not to mark them resolved), push any fixes, and

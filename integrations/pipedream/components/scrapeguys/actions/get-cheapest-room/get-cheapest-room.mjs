@@ -16,7 +16,7 @@ export default {
     + " Use **Get Hotel Rates** for every room and rate plan."
     + " If `done` is `false`, use **Get Job Result** with the returned `job_id` and `job_type`."
     + " [See the documentation](https://scrapeguys.com/docs/cheapest-room)",
-  version: "0.0.1",
+  version: "0.0.2",
   type: "action",
   ai: "optimized",
   annotations: {

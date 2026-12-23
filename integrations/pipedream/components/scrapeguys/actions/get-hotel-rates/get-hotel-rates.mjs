@@ -16,7 +16,7 @@ export default {
     + " Use **Get Cheapest Room** when only the cheapest room is needed, and **Compare Google Hotel Prices** to see every site's price at once."
     + " If `done` is `false`, use **Get Job Result** with the returned `job_id` and `job_type`."
     + " [See the documentation](https://scrapeguys.com/docs/agoda)",
-  version: "0.0.1",
+  version: "0.0.2",
   type: "action",
   ai: "optimized",
   annotations: {

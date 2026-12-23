@@ -22,7 +22,7 @@ from scrapeguys import (
     get_job_result,
     search_flights,
 )
-from scrapeguys.client import MAX_WAIT_SECONDS
+from scrapeguys.client import MAX_WAIT_SECONDS, MIN_CALL_SECONDS
 from tests.conftest import JOB_ID, TEST_KEY, FakeApi
 
 FLIGHT_SUBMIT = "/api/v1/flight-scraper/scrape/"
@@ -279,6 +279,184 @@ async def test_missing_secret_explains_how_to_get_a_key(api: FakeApi):
 
     assert "SCRAPEGUYS_API_KEY" in str(err.value)
     assert api.requests == []
+
+
+# --- one deadline for the whole call -------------------------------------------------------
+
+
+def _slow_timeout(api: FakeApi):
+    """A request that uses its whole read timeout on the fake clock, then times out."""
+
+    def rule(request: httpx.Request) -> httpx.Response:
+        api.now += float(request.extensions["timeout"]["read"])
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    return rule
+
+
+@pytest.mark.parametrize("max_wait", [25, 5, 0])
+async def test_submit_retries_stay_within_one_deadline(context, api: FakeApi, max_wait):
+    api.add_rule("POST", FLIGHT_SUBMIT, _slow_timeout(api))
+
+    with pytest.raises(NetworkTransportError):
+        await search_flights(
+            context,
+            origin="DEL",
+            destination="BOM",
+            departure_date="2027-03-15",
+            max_wait_seconds=max_wait,
+        )
+
+    budget = max(max_wait, MIN_CALL_SECONDS)
+    # Three 20-second attempts and their sleeps would take 63 seconds; the call ends on time.
+    assert api.now <= budget
+    for index, started in enumerate(api.started_at):
+        assert api.read_timeout(index) <= budget - started
+    posts = [r for r in api.requests if r.method == "POST"]
+    assert len({p.headers["Idempotency-Key"] for p in posts}) == 1
+
+
+async def test_a_slow_submit_leaves_less_time_for_polling(context, api: FakeApi):
+    def slow_accept(_request: httpx.Request) -> httpx.Response:
+        api.now += 15
+        return httpx.Response(202, json=ACCEPTED)
+
+    api.add_rule("POST", FLIGHT_SUBMIT, slow_accept)
+    api.add("GET", FLIGHT_POLL, 200, {"id": JOB_ID, "status": "processing"})
+
+    out = await search_flights(
+        context, origin="DEL", destination="BOM", departure_date="2027-03-15"
+    )
+
+    assert out["done"] is False
+    assert api.now <= MAX_WAIT_SECONDS
+    for index, started in enumerate(api.started_at):
+        assert api.read_timeout(index) <= MAX_WAIT_SECONDS - started
+
+
+# --- 409: the first copy of the request is still being created ----------------------------
+
+
+async def test_submit_conflict_is_retried_with_the_same_key(context, api: FakeApi):
+    api.add("POST", FLIGHT_SUBMIT, 409, {"detail": "in progress"}, headers={"Retry-After": "1"})
+    api.add("POST", FLIGHT_SUBMIT, 202, ACCEPTED)
+    api.add("GET", FLIGHT_POLL, 200, COMPLETED_FLIGHT)
+
+    out = await search_flights(
+        context, origin="DEL", destination="BOM", departure_date="2027-03-15"
+    )
+
+    assert out["done"] is True
+    posts = [r for r in api.requests if r.method == "POST"]
+    assert len(posts) == 2
+    assert posts[0].headers["Idempotency-Key"] == posts[1].headers["Idempotency-Key"]
+
+
+async def test_lasting_conflict_is_not_retryable_and_says_not_to_resubmit(context, api: FakeApi):
+    api.add("POST", FLIGHT_SUBMIT, 409, {"detail": "in progress"}, headers={"Retry-After": "1"})
+
+    with pytest.raises(ToolExecutionError) as err:
+        await search_flights(context, origin="DEL", destination="BOM", departure_date="2027-03-15")
+
+    assert not isinstance(err.value, RetryableToolError)
+    assert err.value.can_retry is False
+    message = str(err.value)
+    assert "Do not resubmit" in message
+    assert "recent jobs" in message
+    assert "check_usage" in message
+    posts = [r for r in api.requests if r.method == "POST"]
+    # Retried past the three attempts a 5xx gets, always with the same key, within the budget.
+    assert len(posts) > 3
+    assert len({p.headers["Idempotency-Key"] for p in posts}) == 1
+    assert api.now <= MAX_WAIT_SECONDS
+
+
+# --- a failed status check after an accepted submit keeps the job_id -----------------------
+
+
+async def test_poll_5xx_is_retried(context, api: FakeApi):
+    api.add("POST", FLIGHT_SUBMIT, 202, ACCEPTED)
+    api.add("GET", FLIGHT_POLL, 502, {"detail": "Bad gateway"})
+    api.add("GET", FLIGHT_POLL, 200, COMPLETED_FLIGHT)
+
+    out = await search_flights(
+        context, origin="DEL", destination="BOM", departure_date="2027-03-15"
+    )
+
+    assert out["done"] is True
+    assert out["job"] == COMPLETED_FLIGHT
+    assert [r.method for r in api.requests] == ["POST", "GET", "GET"]
+
+
+@pytest.mark.parametrize("status", [502, 503, 429])
+async def test_lasting_poll_error_returns_the_job_id(context, api: FakeApi, status):
+    api.add("POST", FLIGHT_SUBMIT, 202, ACCEPTED)
+    api.add("GET", FLIGHT_POLL, status, {"detail": "unavailable"})
+
+    out = await search_flights(
+        context, origin="DEL", destination="BOM", departure_date="2027-03-15"
+    )
+
+    assert out["done"] is False
+    assert out["job_id"] == JOB_ID
+    assert out["job_type"] == "flight_search"
+    assert out["status"] == "pending"  # the submit's answer, the last status read
+    assert "get_job_result" in out["next_step"]
+    assert f"HTTP {status}" in out["note"]
+    assert api.now <= MAX_WAIT_SECONDS
+    assert len([r for r in api.requests if r.method == "POST"]) == 1
+
+
+async def test_poll_timeout_returns_the_job_id(context, api: FakeApi):
+    api.add("POST", FLIGHT_SUBMIT, 202, ACCEPTED)
+    api.add_rule("GET", FLIGHT_POLL, _slow_timeout(api))
+
+    out = await search_flights(
+        context, origin="DEL", destination="BOM", departure_date="2027-03-15"
+    )
+
+    assert out["done"] is False
+    assert out["job_id"] == JOB_ID
+    assert "ReadTimeout" in out["note"]
+    assert api.now <= MAX_WAIT_SECONDS
+    for index, started in enumerate(api.started_at):
+        assert api.read_timeout(index) <= MAX_WAIT_SECONDS - started
+
+
+async def test_poll_404_names_the_job_id(context, api: FakeApi):
+    api.add("POST", FLIGHT_SUBMIT, 202, ACCEPTED)
+    api.add("GET", FLIGHT_POLL, 404, {"detail": "Job not found."})
+
+    with pytest.raises(UpstreamError) as err:
+        await search_flights(context, origin="DEL", destination="BOM", departure_date="2027-03-15")
+
+    assert err.value.status_code == 404
+    assert JOB_ID in str(err.value)
+    assert "flight_search" in str(err.value)
+    assert len([r for r in api.requests if r.method == "GET"]) == 1
+
+
+async def test_poll_401_names_the_job_id(context, api: FakeApi):
+    api.add("POST", FLIGHT_SUBMIT, 202, ACCEPTED)
+    api.add("GET", FLIGHT_POLL, 401, {"detail": "Invalid API key."})
+
+    with pytest.raises(UpstreamError) as err:
+        await search_flights(context, origin="DEL", destination="BOM", departure_date="2027-03-15")
+
+    assert err.value.status_code == 401
+    assert JOB_ID in str(err.value)
+    assert TEST_KEY not in str(err.value)
+
+
+async def test_get_job_result_check_failure_is_reported_not_raised(context, api: FakeApi):
+    api.add("GET", OTA_POLL, 503, {"detail": "unavailable"})
+
+    out = await get_job_result(context, job_id=JOB_ID, job_type="hotel_rates", max_wait_seconds=0)
+
+    assert out["done"] is False
+    assert out["status"] == "unknown"
+    assert "HTTP 503" in out["note"]
+    assert len(api.requests) == 1
 
 
 # --- hotels --------------------------------------------------------------------------------

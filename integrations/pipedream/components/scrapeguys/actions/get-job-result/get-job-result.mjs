@@ -1,5 +1,6 @@
 import scrapeguys from "../../scrapeguys.app.mjs";
 import {
+  jobPath,
   jobSummary,
   normalizeJobId,
 } from "../../common/utils.mjs";
@@ -11,9 +12,9 @@ export default {
     + " Free: polling never runs or bills a new scrape. Returns the same shape as the action that started the job."
     + " Pass the `job_id` and `job_type` from **Search Flights**, **Get Hotel Rates**, **Get Cheapest Room** or **Compare Google Hotel Prices**."
     + " If `done` is still `false`, run it again."
-    + " A finished job is `completed` (read `outcome`: `data`, or `no_data` when the source had nothing matching) or `failed` (`failure_reason`: `timeout` and `server_error` are worth a new search, `validation_error` needs a different request)."
+    + " A finished job is `completed` (read `outcome`: `data`, or `no_data` when the source had nothing matching) or `failed` (`failure_reason`: `timeout` and `server_error` are worth a new search, `validation_error` needs a different request and can be billed too)."
     + " [See the documentation](https://scrapeguys.com/docs#workflow)",
-  version: "0.0.1",
+  version: "0.0.2",
   type: "action",
   ai: "optimized",
   annotations: {
@@ -43,6 +44,8 @@ export default {
     },
   },
   async run({ $ }) {
+    // Throws a ConfigurationError for a job type that is not one of JOB_PATHS.
+    jobPath(this.jobType);
     const response = await this.scrapeguys.waitForJob({
       $,
       jobType: this.jobType,

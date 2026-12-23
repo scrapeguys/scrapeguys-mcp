@@ -35,10 +35,24 @@ a job never bills it again; searching again would.
   sold-out stay, a hotel the site does not list, a route with no flights). It is an answer and
   is billed.
 - `status: "failed"` carries `failure_reason`: `timeout` and `server_error` are worth a new
-  search, `validation_error` needs a different request.
+  search, `validation_error` needs a different request. A `validation_error` failure can be
+  billed too: a job is billed when it succeeded or failed with an answer about the request
+  (`error_category` `not_matched`, `not_bookable`, `invalid_input`, `invalid_search`,
+  `fare_unavailable` or `pan_required`), so correct the request rather than repeating it.
 
-Each submit carries an `Idempotency-Key`, and a submit that hits a network error, a 409 or a
-5xx is retried with the same key, so a retry never creates a second job.
+Each submit carries an `Idempotency-Key`. A submit that hits a network error or a 5xx is
+retried up to three times, and one that gets a 409 (the first copy of the same request is still
+being created) is retried until the call's time is up, all with the same key, so these retries
+never create a second job. A new tool call sends a new key, so if the 409 persists the tool
+fails without asking to be retried and says to check the account's recent jobs or usage before
+searching again.
+
+The submit, its retries, the waits between them and the polls share one deadline:
+`max_wait_seconds`, or 10 seconds if that is less, so a slow submit shortens the polling
+instead of stretching the call. Once the job is accepted, a status check that fails with a
+network error, a timeout, a 429 or a 5xx is retried within that time; if it still fails, the
+tool returns `"done": false` with the `job_id` and a `note`, so the job can still be collected
+with `get_job_result`. A 401, 403 or 404 on a status check is an error that names the job.
 
 ## Setup
 

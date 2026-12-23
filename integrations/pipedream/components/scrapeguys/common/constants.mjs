@@ -10,6 +10,21 @@ export const POLL_INTERVAL_MS = 2000;
 export const DEFAULT_MAX_WAIT_SECONDS = 25;
 export const MAX_MAX_WAIT_SECONDS = 600;
 
+// A request's timeout. Inside an action each request gets at most the time left before the
+// action's deadline, whichever is shorter.
+export const REQUEST_TIMEOUT_MS = 20000;
+// An action ends by max(Max Wait Seconds, MIN_CALL_SECONDS) after it starts: the submit, its
+// retries, the waits between them and the polls share that one deadline. The floor gives an
+// action that asked for no wait (Max Wait Seconds 0) time to submit.
+export const MIN_CALL_SECONDS = 10;
+// No request (a submit retry or a poll) is started with less time than this left.
+export const MIN_REQUEST_MS = 1000;
+// A submit that gets no answer, a 5xx or a 429 is tried at most this many times; one that gets
+// a 409 (the first copy of the request is still being created) until the deadline.
+export const SUBMIT_ATTEMPTS = 3;
+// The longest a submit waits between two attempts after a 409, whatever Retry-After says.
+export const MAX_CONFLICT_DELAY_MS = 5000;
+
 export const TERMINAL_STATUSES = Object.freeze([
   "completed",
   "failed",

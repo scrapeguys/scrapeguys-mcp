@@ -8,7 +8,7 @@ export default {
     + " On a credit plan, `credits.available` is what the next request can spend and `credits.reserved` is held for jobs still running."
     + " Use it before a large batch of **Search Flights** or hotel searches so the batch is sized against what remains."
     + " [See the documentation](https://scrapeguys.com/docs#usage)",
-  version: "0.0.1",
+  version: "0.0.2",
   type: "action",
   ai: "optimized",
   annotations: {

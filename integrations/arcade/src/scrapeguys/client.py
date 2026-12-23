@@ -35,9 +35,23 @@ POLL_INTERVAL_SECONDS = 2.0
 # long and then hands back the job_id for get_job_result.
 MAX_WAIT_SECONDS = 25
 DEFAULT_WAIT_SECONDS = 25
-REQUEST_TIMEOUT = httpx.Timeout(20.0, connect=10.0)
-# A submit is retried with the same Idempotency-Key, so a retry never creates a second job.
+# A request's normal timeouts. Inside a tool call each request gets at most the time left
+# before the call's deadline, whichever is shorter.
+REQUEST_TIMEOUT_SECONDS = 20.0
+CONNECT_TIMEOUT_SECONDS = 10.0
+REQUEST_TIMEOUT = httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
+# A tool call ends by max(max_wait_seconds, MIN_CALL_SECONDS) after it starts: the submit, its
+# retries, the sleeps and the polls all share that one deadline. The floor gives a call that
+# asked for no wait (max_wait_seconds=0) time to submit.
+MIN_CALL_SECONDS = 10.0
+# No request (a submit retry or a poll) is started with less time than this left.
+MIN_REQUEST_SECONDS = 1.0
+# A submit is retried with the same Idempotency-Key, so a retry never creates a second job:
+# up to this many attempts after a network error or a 5xx, and for as long as the deadline
+# allows after a 409 (the first copy of the request is still being created).
 SUBMIT_ATTEMPTS = 3
+# The longest a submit waits between two attempts after a 409, whatever Retry-After says.
+MAX_CONFLICT_DELAY_SECONDS = 5.0
 
 TERMINAL_STATUSES = frozenset({"completed", "failed"})
 
@@ -121,6 +135,11 @@ def _retry_after_ms(response: httpx.Response, default_seconds: int = 30) -> int:
         return default_seconds * 1000
 
 
+def _is_transient(status: int) -> bool:
+    """A status worth asking again about: the rate limit, or a server-side failure."""
+    return status == 429 or status >= 500
+
+
 def raise_for_response(response: httpx.Response) -> None:
     """Turn a non-2xx answer into the Arcade error that says what to do about it."""
     if response.is_success:
@@ -166,6 +185,38 @@ def raise_for_response(response: httpx.Response) -> None:
     raise UpstreamError(f"ScrapeGuys answered HTTP {status}: {detail}", status_code=status)
 
 
+def raise_for_poll(response: httpx.Response, job_type: JobType, job_id: str) -> None:
+    """Refusals of a status check that asking again will not fix. Each names the job, which
+    was submitted (and may be billed) whatever the check says."""
+    if response.is_success or _is_transient(response.status_code):
+        return
+    status = response.status_code
+    detail = _detail(response)
+    if status == 401:
+        raise UpstreamError(
+            f"ScrapeGuys did not accept the API key while checking job {job_id} "
+            f"(job_type '{job_type.value}'). Check the {API_KEY_SECRET} secret, then collect "
+            "the job with get_job_result; do not submit the search again.",
+            status_code=401,
+        )
+    if status == 403:
+        raise UpstreamError(
+            f"ScrapeGuys refused access to job {job_id} (job_type '{job_type.value}'): {detail}",
+            status_code=403,
+        )
+    if status == 404:
+        raise UpstreamError(
+            f"ScrapeGuys has no job {job_id} with job_type '{job_type.value}' on this account. "
+            "Check that job_type matches the tool that started the job.",
+            status_code=404,
+        )
+    raise UpstreamError(
+        f"ScrapeGuys refused the status check of job {job_id} (job_type "
+        f"'{job_type.value}'), HTTP {status}: {detail}",
+        status_code=status,
+    )
+
+
 def _transport_error(exc: httpx.TransportError) -> NetworkTransportError:
     if isinstance(exc, httpx.TimeoutException):
         kind = ErrorKind.NETWORK_TRANSPORT_RUNTIME_TIMEOUT
@@ -176,10 +227,34 @@ def _transport_error(exc: httpx.TransportError) -> NetworkTransportError:
     return NetworkTransportError(f"Could not reach ScrapeGuys ({type(exc).__name__}).", kind=kind)
 
 
-def job_envelope(job_type: JobType, job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """What a tool returns: the finished job, or the job_id to collect it with later."""
-    status = payload.get("status") or "pending"
-    if status in TERMINAL_STATUSES:
+def _out_of_time() -> NetworkTransportError:
+    return NetworkTransportError(
+        "ScrapeGuys did not answer before the tool call's deadline.",
+        kind=ErrorKind.NETWORK_TRANSPORT_RUNTIME_TIMEOUT,
+    )
+
+
+def _failed_check(exc: Exception) -> str:
+    """A short description of a status check that failed, for the still-running answer."""
+    if isinstance(exc, UpstreamError):
+        return f"HTTP {exc.status_code}"
+    if isinstance(exc, NetworkTransportError):
+        return exc.message.rstrip(".")
+    return type(exc).__name__
+
+
+def job_envelope(
+    job_type: JobType,
+    job_id: str,
+    payload: dict[str, Any] | None,
+    *,
+    failed_check: str | None = None,
+) -> dict[str, Any]:
+    """What a tool returns: the finished job, or the job_id to collect it with later.
+    ``payload`` is None when no status was read; ``failed_check`` says why the last check
+    failed, if it did."""
+    status = "unknown" if payload is None else payload.get("status") or "pending"
+    if payload is not None and status in TERMINAL_STATUSES:
         return {
             "done": True,
             "job_id": job_id,
@@ -189,7 +264,7 @@ def job_envelope(job_type: JobType, job_id: str, payload: dict[str, Any]) -> dic
             "failure_reason": payload.get("failure_reason"),
             "job": payload,
         }
-    return {
+    envelope: dict[str, Any] = {
         "done": False,
         "job_id": job_id,
         "job_type": job_type.value,
@@ -200,6 +275,14 @@ def job_envelope(job_type: JobType, job_id: str, payload: dict[str, Any]) -> dic
             "search again, which would be billed again."
         ),
     }
+    if failed_check:
+        envelope["note"] = (
+            f"The last status check failed ({failed_check}), so 'status' is the last one "
+            "ScrapeGuys reported (or 'unknown' if none was read). The job was accepted and "
+            "is not lost: collect it with get_job_result in a moment, and do not submit the "
+            "search again."
+        )
+    return envelope
 
 
 class ScrapeGuysClient:
@@ -231,33 +314,83 @@ class ScrapeGuysClient:
     async def __aexit__(self, *exc_info: object) -> None:
         await self._http.aclose()
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    async def _request(
+        self, method: str, path: str, *, deadline: float | None = None, **kwargs: Any
+    ) -> httpx.Response:
+        """One HTTP request. With a ``deadline``, its timeout is the normal one or the time
+        left before the deadline, whichever is shorter, and it is cut off at the deadline."""
+        if deadline is None:
+            try:
+                return await self._http.request(method, path, **kwargs)
+            except httpx.TransportError as exc:
+                raise _transport_error(exc) from exc
+        remaining = deadline - _now()
+        if remaining <= 0:
+            raise _out_of_time()
+        timeout = httpx.Timeout(
+            min(REQUEST_TIMEOUT_SECONDS, remaining),
+            connect=min(CONNECT_TIMEOUT_SECONDS, remaining),
+        )
         try:
-            return await self._http.request(method, path, **kwargs)
+            # httpx's timeouts apply per phase (connect, write, read); wait_for caps the total.
+            return await asyncio.wait_for(
+                self._http.request(method, path, timeout=timeout, **kwargs), timeout=remaining
+            )
         except httpx.TransportError as exc:
             raise _transport_error(exc) from exc
+        except asyncio.TimeoutError as exc:
+            raise _out_of_time() from exc
 
-    async def submit(self, job_type: JobType, body: dict[str, Any]) -> dict[str, Any]:
-        """Submit one job. Retries on network errors, 409 and 5xx with the same
-        Idempotency-Key, so the job is created (and billed) at most once."""
+    async def submit(
+        self, job_type: JobType, body: dict[str, Any], *, deadline: float | None = None
+    ) -> dict[str, Any]:
+        """Submit one job, by ``deadline`` (default: MIN_CALL_SECONDS from now).
+
+        Every attempt sends the same Idempotency-Key, so the job is created (and billed) at
+        most once. A network error or a 5xx is retried up to SUBMIT_ATTEMPTS times; a 409 (the
+        first copy of this request is still being created) is retried until the deadline.
+        Nothing is retried once less than MIN_REQUEST_SECONDS would be left for the attempt."""
+        if deadline is None:
+            deadline = _now() + MIN_CALL_SECONDS
         headers = {"Idempotency-Key": str(uuid.uuid4())}
-        last_error: Exception = UpstreamError("ScrapeGuys did not answer.", status_code=503)
-        for attempt in range(SUBMIT_ATTEMPTS):
-            if attempt:
-                await _sleep(float(attempt))
+        path = SUBMIT_PATHS[job_type]
+        failures = 0
+        last_error: Exception | None = None
+        conflict = False
+        delay = 0.0
+        while True:
+            if last_error is not None:
+                if deadline - _now() - delay < MIN_REQUEST_SECONDS:
+                    break
+                await _sleep(delay)
             try:
                 response = await self._request(
-                    "POST", SUBMIT_PATHS[job_type], json=body, headers=headers
+                    "POST", path, deadline=deadline, json=body, headers=headers
                 )
             except NetworkTransportError as exc:
-                last_error = exc
+                last_error, conflict = exc, False
+                failures += 1
+                if failures >= SUBMIT_ATTEMPTS:
+                    break
+                delay = float(failures)
                 continue
-            if response.status_code == 409 or response.status_code >= 500:
-                try:
-                    raise_for_response(response)
-                except (RetryableToolError, UpstreamError) as exc:
-                    last_error = exc
-                    continue
+            if response.status_code == 409:
+                last_error, conflict = UpstreamError(_detail(response), status_code=409), True
+                delay = min(_retry_after_ms(response, 1) / 1000, MAX_CONFLICT_DELAY_SECONDS)
+                continue
+            if response.status_code >= 500:
+                last_error, conflict = (
+                    UpstreamError(
+                        f"ScrapeGuys answered HTTP {response.status_code}: {_detail(response)}",
+                        status_code=response.status_code,
+                    ),
+                    False,
+                )
+                failures += 1
+                if failures >= SUBMIT_ATTEMPTS:
+                    break
+                delay = float(failures)
+                continue
             raise_for_response(response)
             data = response.json()
             if not isinstance(data, dict) or not data.get("job_id"):
@@ -265,12 +398,31 @@ class ScrapeGuysClient:
                     "ScrapeGuys accepted the request but returned no job_id.", status_code=502
                 )
             return data
+        if conflict:
+            # Not retryable: a tool retry would send a new Idempotency-Key, and the copy of
+            # this request that holds the old one may still create (and bill) a job.
+            raise ToolExecutionError(
+                "ScrapeGuys is still creating a job for a request with these parameters (an "
+                "earlier copy of this same request), so this one was not submitted again. Do "
+                "not resubmit: wait a minute, then look for the job in the account's recent "
+                "jobs or check its usage (check_usage) before searching again."
+            )
+        if last_error is None:  # the deadline had already passed
+            raise _out_of_time()
         raise last_error
 
-    async def poll(self, job_type: JobType, job_id: str) -> dict[str, Any]:
-        response = await self._request("GET", poll_path(job_type, job_id))
+    async def poll(
+        self, job_type: JobType, job_id: str, *, deadline: float | None = None
+    ) -> dict[str, Any]:
+        """One status check. A 429, a 5xx or an unreadable answer raises an error that
+        asking again may fix; any other refusal raises one that names the job."""
+        response = await self._request("GET", poll_path(job_type, job_id), deadline=deadline)
+        raise_for_poll(response, job_type, job_id)
         raise_for_response(response)
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
         if not isinstance(data, dict):
             raise UpstreamError("ScrapeGuys returned an unexpected poll answer.", status_code=502)
         return data
@@ -283,29 +435,63 @@ class ScrapeGuysClient:
         *,
         last: dict[str, Any] | None = None,
         poll_first: bool = False,
+        started: float | None = None,
+        deadline: float | None = None,
     ) -> dict[str, Any]:
-        """Poll until the job is finished or the wait budget is spent."""
-        payload = last or {"status": "pending"}
-        deadline = _now() + max_wait_seconds
-        if poll_first:
-            payload = await self.poll(job_type, job_id)
-        while payload.get("status") not in TERMINAL_STATUSES:
-            remaining = deadline - _now()
-            if remaining <= 0:
-                break
-            await _sleep(min(POLL_INTERVAL_SECONDS, remaining))
-            payload = await self.poll(job_type, job_id)
-        return job_envelope(job_type, job_id, payload)
+        """Poll until the job is finished or the wait budget is spent.
+
+        Polls start until ``max_wait_seconds`` after ``started`` (default: now); every request
+        ends by ``deadline`` (default: max(max_wait_seconds, MIN_CALL_SECONDS) after
+        ``started``). A check that fails with a network error, a timeout, a 429 or a 5xx is
+        retried within that time; if the last one failed, the job is returned as still
+        running, with its job_id and a note, so it can be collected later. Any other refusal
+        raises an error that names the job."""
+        start = _now() if started is None else started
+        polls_until = start + max_wait_seconds
+        if deadline is None:
+            deadline = start + max(max_wait_seconds, MIN_CALL_SECONDS)
+        payload = last
+        failed_check: str | None = None
+        delay = POLL_INTERVAL_SECONDS
+        first = poll_first
+        while True:
+            if not first:
+                if payload is not None and payload.get("status") in TERMINAL_STATUSES:
+                    break
+                remaining = polls_until - _now()
+                if remaining <= 0 or (delay > POLL_INTERVAL_SECONDS and delay >= remaining):
+                    break  # out of time, or rate-limited past the end of the wait
+                await _sleep(min(delay, remaining))
+                if deadline - _now() < MIN_REQUEST_SECONDS:
+                    break
+            first = False
+            try:
+                payload = await self.poll(job_type, job_id, deadline=deadline)
+            except (NetworkTransportError, UpstreamError) as exc:
+                if isinstance(exc, UpstreamError) and not _is_transient(exc.status_code or 0):
+                    raise
+                failed_check = _failed_check(exc)
+                delay = POLL_INTERVAL_SECONDS
+                if isinstance(exc, UpstreamRateLimitError) and exc.retry_after_ms:
+                    delay = max(delay, exc.retry_after_ms / 1000)
+                continue
+            failed_check = None
+            delay = POLL_INTERVAL_SECONDS
+        return job_envelope(job_type, job_id, payload, failed_check=failed_check)
 
     async def run_job(
         self, job_type: JobType, body: dict[str, Any], max_wait_seconds: float
     ) -> dict[str, Any]:
-        # The budget covers the submit too, so a slow submit does not stretch the tool call.
+        # One deadline covers the submit, its retries, the sleeps and the polls, so a slow or
+        # retried submit does not stretch the tool call past max(max_wait_seconds,
+        # MIN_CALL_SECONDS); the time the submit takes comes out of the polling time.
         started = _now()
-        submitted = await self.submit(job_type, body)
+        deadline = started + max(max_wait_seconds, MIN_CALL_SECONDS)
+        submitted = await self.submit(job_type, body, deadline=deadline)
         job_id = str(submitted["job_id"])
-        remaining = max(0.0, max_wait_seconds - (_now() - started))
-        return await self.wait(job_type, job_id, remaining, last=submitted)
+        return await self.wait(
+            job_type, job_id, max_wait_seconds, last=submitted, started=started, deadline=deadline
+        )
 
     async def usage(self, days: int) -> dict[str, Any]:
         response = await self._request("GET", USAGE_PATH, params={"days": days})

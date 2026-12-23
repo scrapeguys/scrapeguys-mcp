@@ -32,10 +32,14 @@ def context() -> MagicMock:
 
 
 class FakeApi:
-    """Answers requests from a queue of (method, path) -> response rules, and records them."""
+    """Answers requests from a queue of (method, path) -> response rules, and records them.
+    ``now`` is the fake clock the client reads; a rule may advance it to model a slow answer."""
 
     def __init__(self) -> None:
+        self.now = 0.0
         self.requests: list[httpx.Request] = []
+        # The fake clock when each request started.
+        self.started_at: list[float] = []
         self._routes: dict[tuple[str, str], list[Callable[[httpx.Request], httpx.Response]]] = {}
 
     def add(
@@ -57,8 +61,18 @@ class FakeApi:
 
         self._routes.setdefault((method, path), []).append(respond)
 
+    def add_rule(
+        self, method: str, path: str, rule: Callable[[httpx.Request], httpx.Response]
+    ) -> None:
+        self._routes.setdefault((method, path), []).append(rule)
+
+    def read_timeout(self, index: int) -> float:
+        """The read timeout the client gave request ``index``."""
+        return float(self.requests[index].extensions["timeout"]["read"])
+
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        self.started_at.append(self.now)
         key = (request.method, request.url.path)
         queue = self._routes.get(key)
         if not queue:
@@ -76,11 +90,9 @@ def api(monkeypatch: pytest.MonkeyPatch, no_network: None) -> FakeApi:
     fake = FakeApi()
     monkeypatch.setattr(client_module, "_TRANSPORT", httpx.MockTransport(fake.handler))
 
-    clock = {"now": 0.0}
-
     async def fake_sleep(seconds: float) -> None:
-        clock["now"] += seconds
+        fake.now += seconds
 
     monkeypatch.setattr(client_module, "_sleep", fake_sleep)
-    monkeypatch.setattr(client_module, "_now", lambda: clock["now"])
+    monkeypatch.setattr(client_module, "_now", lambda: fake.now)
     return fake
