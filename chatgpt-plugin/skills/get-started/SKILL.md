@@ -70,11 +70,12 @@ be in the future: if a date has passed, ask for a new one instead of calling a t
 
 A slow scrape can return a `request_id` instead of a result. Tell the user it is still
 running, then call `get_pending_result` with that `request_id`. It waits again and returns
-the original tool's result, and it runs no new scrape, so it uses no extra credits. Repeat if
+the result, and it runs no new scrape, so it uses no extra credits. Repeat if
 it is still running. Do not start the original search again, which would run and charge a
 second scrape.
 
-One difference: a destination search (`search_destination`) collected this way comes back
+Filters applied after the scrape are not remembered: pass a flight search's `airline` again
+to `get_pending_result`. A destination search (`search_destination`) collected this way comes back
 unfiltered. `max_price`, `free_cancellation_only` and `limit` from the original call are not
 applied (its `warnings` say so), so apply the user's budget and other filters yourself before
 listing hotels.

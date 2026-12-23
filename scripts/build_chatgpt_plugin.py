@@ -44,7 +44,7 @@ PACKAGE = ("plugin.json", "mcp.json", "skills", "assets")
 #: The tools the hosted server offers. A test case naming any other is a typo.
 KNOWN_TOOLS = {
     "list_sources", "get_account_context", "check_usage", "search_flights",
-    "get_fare_families", "get_hotel_rates", "get_google_hotel_prices", "rate_shop",
+    "get_fare_families", "get_flight_checkout_breakdown", "get_hotel_rates", "get_google_hotel_prices", "rate_shop",
     "search_destination", "get_hotel_details", "resolve_hotel", "scrape_url",
     "get_pending_result", "list_models", "describe_model", "query_records", "get_record",
     "aggregate_records",
@@ -391,7 +391,7 @@ def fetch(url: str) -> tuple[int | None, bytes, str]:
         return exc.code, b"", f"HTTP {exc.code}"
     except urllib.error.URLError as exc:
         return None, b"", f"no answer ({exc.reason})"
-    except (TimeoutError, OSError, http.client.HTTPException) as exc:
+    except (TimeoutError, OSError, ValueError, http.client.HTTPException) as exc:
         return None, b"", f"no answer ({type(exc).__name__}: {exc})"
 
 
