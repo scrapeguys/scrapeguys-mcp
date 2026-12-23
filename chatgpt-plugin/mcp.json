@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "scrapeguys": {
+      "type": "streamable-http",
+      "url": "https://api.scrapeguys.com/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://api.scrapeguys.com/oauth/authorize",
+            "tokenUrl": "https://api.scrapeguys.com/oauth/token",
+            "registrationUrl": "https://api.scrapeguys.com/oauth/register",
+            "client": {
+              "mode": "dcr"
+            }
+          }
+        }
+      }
+    }
+  }
+}

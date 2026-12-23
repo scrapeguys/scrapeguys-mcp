@@ -73,6 +73,18 @@ Keep the quotes. Add `--scope user` to use it in every project. Do not use `--sc
 
 **Cursor, VS Code, ChatGPT and other clients:** see [the guide](https://scrapeguys.com/docs/mcp#connect). A client that takes headers can use `https://api.scrapeguys.com/api/v1/mcp/` with `Authorization: Bearer YOUR-KEY`, where the key is the part of your connector URL after `key=`.
 
+## ChatGPT plugin
+
+[`chatgpt-plugin/`](chatgpt-plugin/) is the package submitted to the ChatGPT plugin directory: [`plugin.json`](chatgpt-plugin/plugin.json) (identity, listing, review test cases), [`mcp.json`](chatgpt-plugin/mcp.json) (this server, signed in with OAuth), an onboarding skill and the icons. Build the ZIP to upload with:
+
+```bash
+python3 scripts/build_chatgpt_plugin.py --check-urls
+```
+
+It validates the package and writes `dist/scrapeguys-chatgpt-plugin.zip`. [`SUBMISSION.md`](chatgpt-plugin/SUBMISSION.md) is the checklist for the submission portal; it stays out of the ZIP.
+
+**`developerName` must equal the verified business name.** The directory shows the publisher's verified identity, and a submission under a name that does not match the OpenAI organization's business verification is rejected. If the verified name is spelt differently from "Sociai Technologies Private Limited", change `developerName` and `author.name` in `plugin.json` to match it exactly.
+
 ## Tools
 
 | Tool | What it does |
