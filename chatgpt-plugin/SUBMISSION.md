@@ -55,8 +55,9 @@ What the ZIP brings into the portal by itself, from `plugin.json`:
    OAuth with dynamic client registration; there is no client ID or secret to enter.
 4. **Domain verification:** the portal shows a token. It must be served as plain text (the
    token only, not JSON) at `https://api.scrapeguys.com/.well-known/openai-apps-challenge`.
-   That path is not served yet: it needs a release of the API server before this step can
-   pass.
+   The route is live in production and answers 404 until the token is set: once the portal
+   shows the token, set it as `OPENAI_APPS_CHALLENGE_TOKEN` in scraper_server's
+   `deploy/production.env` (bare, with no quotes) and deploy; the path then serves it.
 5. Sign in with the reviewer test account (section 5) when the OAuth window opens, and
    approve. If the sign-in stops with an `invalid_redirect_uri` error, the portal's callback
    URL must be added to the server's allowed OAuth redirect URIs.
@@ -78,7 +79,7 @@ on ChatGPT and Codex.
 | 2 | Search Delhi to Mumbai flights on 15 March 2027 on MakeMyTrip, then show the fare families for the cheapest one. | `search_flights`, `get_fare_families` | Calls search_flights, takes the fare_ref of the cheapest itinerary and calls get_fare_families with it. Lists that flight's fare families (for example Saver, Flexi) with each family's price and the baggage, change and cancellation terms the site returns. |
 | 3 | Get room rates for The Leela Palace New Delhi on MakeMyTrip for 12-13 March 2027. | `get_hotel_rates` | Calls get_hotel_rates with the hotel name and city, check_in 2027-03-12, check_out 2027-03-13 and ota makemytrip. Lists the room types and rate plans with meal plan, cancellation terms, price per night, currency and whether taxes are included, and names the cheapest rate with taxes and fees. |
 | 4 | Compare prices for the Taj Mahal Palace, Mumbai on Google Hotels for 12-13 March 2027. | `get_google_hotel_prices` | Calls get_google_hotel_prices with hotel_name, city Mumbai, check_in 2027-03-12 and check_out 2027-03-13. Names the hotel Google matched and lists each booking site's price per night, cheapest first, with currency and tax status. Mentions any match-confidence warning the tool returns. |
-| 5 | List hotels in Goa on Booking.com for 19-21 March 2027 under ₹8,000 a night. | `search_destination` | Calls search_destination with destination Goa, check_in 2027-03-19, check_out 2027-03-21 and max_price 8000. Lists hotels at or under INR 8,000 per room per night before taxes, cheapest first, with name, price, star rating and review score where returned, and says prices are before taxes. If the tool returns complete=false, says the list is not every hotel in Goa. |
+| 5 | List hotels in Goa on Booking.com for 19-21 March 2027 under ₹8,000 a night. | `search_destination` | Calls search_destination with destination Goa, check_in 2027-03-19, check_out 2027-03-21 and max_price 8000 (get_pending_result only if the search is still running). Lists hotels at or under INR 8,000 per room per night before taxes, cheapest first, with name, price, star rating and review score where returned, and says prices are before taxes. If the tool returns complete=false, says the list is not every hotel in Goa. If the search is still running and the list is collected with get_pending_result, that list is not filtered by max_price, so the assistant applies the INR 8,000 budget itself before listing. |
 
 ### Negative test cases (3)
 

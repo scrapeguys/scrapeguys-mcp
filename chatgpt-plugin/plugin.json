@@ -22,7 +22,7 @@
       "interface": {
         "displayName": "ScrapeGuys",
         "shortDescription": "Live travel prices for agents",
-        "longDescription": "Hosted MCP server for the ScrapeGuys managed web-scraping API. AI agents get live flight prices (Google Flights, MakeMyTrip, Cleartrip, Paytm, ixigo, Goibibo), hotel rates from major OTAs and hotel brand sites, and e-commerce data as clean JSON - no scrapers or proxies to manage. It also compares one hotel's prices across booking sites on Google Hotels, and returns any public web page as clean text or extracted fields. Every request runs a live scrape on your ScrapeGuys account and uses credits on it. ScrapeGuys only reads public prices and pages: it never books, buys or changes anything on a site.",
+        "longDescription": "Hosted MCP server for the ScrapeGuys managed web-scraping API. AI agents get live flight prices (Google Flights, MakeMyTrip, Cleartrip, Paytm, ixigo, Goibibo) and hotel rates from major OTAs as clean JSON - no scrapers or proxies to manage. It also compares one hotel's prices across booking sites on Google Hotels, and returns any public web page as clean text or extracted fields. Every request runs a live scrape on your ScrapeGuys account and uses credits on it. ScrapeGuys only reads public prices and pages: it never books, buys or changes anything on a site.",
         "developerName": "Sociai Technologies Private Limited",
         "category": "Travel",
         "capabilities": [
@@ -38,7 +38,7 @@
         "privacyPolicyURL": "https://scrapeguys.com/privacy",
         "termsOfServiceURL": "https://scrapeguys.com/terms",
         "defaultPrompt": [
-          "Cheapest Delhi to Mumbai flights next Friday across all sites",
+          "Cheapest Delhi to Mumbai flights next Friday on MakeMyTrip",
           "Compare Taj Mahal Palace Mumbai prices on Google Hotels for next Saturday night",
           "List hotels in Goa on Booking.com for next weekend under ₹8,000 a night"
         ],
@@ -81,7 +81,7 @@
               "description": "Destination search: hotels in a destination on Booking.com for one stay, filtered by a budget.",
               "prompt": "List hotels in Goa on Booking.com for 19-21 March 2027 under ₹8,000 a night.",
               "tools_triggered": "search_destination",
-              "expected_behavior": "Calls search_destination with destination Goa, check_in 2027-03-19, check_out 2027-03-21 and max_price 8000. Lists hotels at or under INR 8,000 per room per night before taxes, cheapest first, with name, price, star rating and review score where returned, and says prices are before taxes. If the tool returns complete=false, says the list is not every hotel in Goa."
+              "expected_behavior": "Calls search_destination with destination Goa, check_in 2027-03-19, check_out 2027-03-21 and max_price 8000 (get_pending_result only if the search is still running). Lists hotels at or under INR 8,000 per room per night before taxes, cheapest first, with name, price, star rating and review score where returned, and says prices are before taxes. If the tool returns complete=false, says the list is not every hotel in Goa. If the search is still running and the list is collected with get_pending_result, that list is not filtered by max_price, so the assistant applies the INR 8,000 budget itself before listing."
             }
           ],
           "negative": [

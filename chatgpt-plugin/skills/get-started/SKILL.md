@@ -12,8 +12,8 @@ user's own instructions always come first; follow this guide where they leave a 
 
 Call `list_sources`. It runs no scrape and uses no credits. Tell the user, in a few lines,
 which flight sources, hotel sites and other tools their account covers, as `list_sources`
-reports them. If the call fails because the user is not signed in, ask them to connect
-ScrapeGuys again and sign in with their ScrapeGuys account.
+reports them. If the call fails because the connection has no valid sign-in, ask them to
+connect ScrapeGuys again and sign in with their ScrapeGuys account.
 
 ## 2. Say what ScrapeGuys can fetch
 
@@ -70,6 +70,11 @@ be in the future: if a date has passed, ask for a new one instead of calling a t
 
 A slow scrape can return a `request_id` instead of a result. Tell the user it is still
 running, then call `get_pending_result` with that `request_id`. It waits again and returns
-the same kind of result as the original tool, and it runs no new scrape, so it uses no extra
-credits. Repeat if it is still running. Do not start the original search again, which would
-run and charge a second scrape.
+the original tool's result, and it runs no new scrape, so it uses no extra credits. Repeat if
+it is still running. Do not start the original search again, which would run and charge a
+second scrape.
+
+One difference: a destination search (`search_destination`) collected this way comes back
+unfiltered. `max_price`, `free_cancellation_only` and `limit` from the original call are not
+applied (its `warnings` say so), so apply the user's budget and other filters yourself before
+listing hotels.

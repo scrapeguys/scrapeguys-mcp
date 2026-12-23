@@ -18,10 +18,13 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import http.client
 import json
+import posixpath
 import re
 import struct
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -38,27 +41,37 @@ OAUTH_METADATA = "https://api.scrapeguys.com/.well-known/oauth-authorization-ser
 #: What goes in the ZIP: these files and directories of chatgpt-plugin/, nothing else.
 PACKAGE = ("plugin.json", "mcp.json", "skills", "assets")
 
-#: The tools the hosted server offers (README, "Tools"). A test case naming any other is a typo.
+#: The tools the hosted server offers. A test case naming any other is a typo.
 KNOWN_TOOLS = {
-    "list_sources", "check_usage", "search_flights", "get_fare_families", "get_hotel_rates",
-    "get_google_hotel_prices", "rate_shop", "search_destination", "get_hotel_details",
-    "resolve_hotel", "scrape_url", "get_pending_result", "list_models", "describe_model",
-    "query_records", "get_record", "aggregate_records",
+    "list_sources", "get_account_context", "check_usage", "search_flights",
+    "get_fare_families", "get_hotel_rates", "get_google_hotel_prices", "rate_shop",
+    "search_destination", "get_hotel_details", "resolve_hotel", "scrape_url",
+    "get_pending_result", "list_models", "describe_model", "query_records", "get_record",
+    "aggregate_records",
 }
 
 #: Text that must not appear in the package or SUBMISSION.md (case-insensitive): plan pricing
-#: and promotions (plugin guidelines 1.3), and signed-in / loyalty rates, which a self-serve
-#: account is not given.
+#: and promotions (plugin guidelines 1.3).
 FORBIDDEN = [
-    r"genius", r"loyalty", r"\bmember\s+(?:rate|price|pricing)s?\b",
-    r"signed-in\s+(?:rate|price)", r"free\s+credits", r"/\s*month", r"per\s+month",
+    r"free\s+credits", r"/\s*month", r"per\s+month",
     r"\bupgrade", r"free\s+trial", r"\bdiscount", r"\$\s*\d", r"plans?\s+from",
 ]
 
-#: SHA-256 of lowercased words that must not appear either: brand names the public listing must
-#: not carry. Kept as hashes so that this public repository does not name them itself.
+#: Terms the listing must not use, as the SHA-256 of a lowercased word, or of two adjacent words
+#: joined by one space. Words are runs of [a-z0-9] in the lowercased text, so punctuation between
+#: two words (a hyphen, an underscore) still makes them a pair.
 FORBIDDEN_WORD_HASHES = {
     "dfc08cef155ec0da9e4d2fc9543b12e2a7ab5995cb6196fb5c7bdd22192a96db",
+    "9ed142d60c4571b67f1468ef4f75950a60a1d8dc1c38075cd0d13c80fea7aba5",
+    "e931aac0a6a734c2d522d6379346d0855b738bf40bca4aee33f0aa0c82a34851",
+    "e31ab643c44f7a0ec824b59d1194d60dac334200d845e61d2d289daa0f087ea4",
+    "17373ca1c7634a4be4a13861a891abd975ec916caab8f3dcf5142fa4997d0b96",
+    "1f841473cc885fc3f30036020f0d534e0b0d2aac32498b4238620ad6ea46b9a9",
+    "6870a6e8236ad6249035fc2db70144410ea94f77aacbb16faff14512928ab9cb",
+    "44dab8e5b4d0dd17c6cb306c9ad015f96633dce8157a7998e7c75150cd57e2c1",
+    "2ed0da8c7434a130f7092703c761b03b03e60037becc31db89662a966e9c64e0",
+    "e29ccc00b2e54f1d65d04843248a339769f4cab7a452ae21eab581b4e2e08b60",
+    "db5c59b93f6cd5ed10e26b490d241c69ea98f854a3d0b8cfdbbda843b6148007",
 }
 
 MONTHS = {m: i for i, m in enumerate(
@@ -100,14 +113,40 @@ def png_size(path: Path) -> tuple[int, int]:
     return struct.unpack(">II", head[16:24])
 
 
-def check_icon(where: str, rel) -> None:
-    if not isinstance(rel, str) or not rel.startswith("./"):
+def packed_ref(rel: str, packed: set[str]) -> str | None:
+    """The packed file a ./ reference names (its path in the ZIP), or None if it names none.
+
+    A reference with a `..` part is never resolved, even one that would land back inside."""
+    if not rel.startswith("./") or "\\" in rel:
+        return None
+    parts = rel[2:].split("/")
+    if ".." in parts:
+        return None
+    norm = posixpath.normpath(rel[2:])
+    return norm if norm in packed else None
+
+
+def check_refs(name: str, node, packed: set[str], path: str = "") -> None:
+    """Every ./ (or ../) path in a manifest must be one of the files that go in the ZIP."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            check_refs(name, value, packed, f"{path}.{key}" if path else key)
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            check_refs(name, value, packed, f"{path}[{i}]")
+    elif isinstance(node, str) and node.startswith(("./", "../")):
+        if packed_ref(node, packed) is None:
+            error(f"{name} {path}: {node!r} is not a file in the package")
+
+
+def check_icon(where: str, rel, packed: set[str]) -> None:
+    if not isinstance(rel, str) or not rel.startswith(("./", "../")):
         error(f"{where}: must be a ./-relative path, got {rel!r}")
         return
-    path = PLUGIN / rel[2:]
-    if not path.is_file():
-        error(f"{where}: {rel} does not exist")
-        return
+    ref = packed_ref(rel, packed)
+    if ref is None:
+        return  # check_refs reports it
+    path = PLUGIN / ref
     if path.stat().st_size > 5 * 1024 * 1024:
         error(f"{where}: {rel} is over 5 MiB")
     try:
@@ -183,7 +222,7 @@ def find_keys(node, names: set[str], path: str = "") -> list[str]:
     return found
 
 
-def validate_plugin(manifest: dict, earliest: dt.date) -> None:
+def validate_plugin(manifest: dict, earliest: dt.date, packed: set[str]) -> None:
     if manifest.get("$schema") != PLUGIN_SCHEMA:
         error(f"plugin.json $schema: must be {PLUGIN_SCHEMA}")
     name = manifest.get("name")
@@ -247,12 +286,14 @@ def validate_plugin(manifest: dict, earliest: dt.date) -> None:
             error(f"{where}.{field}: required to submit")
     for field in ("logo", "logoDark", "composerIcon", "composerIconDark"):
         if ui.get(field) is not None:
-            check_icon(f"{where}.{field}", ui.get(field))
+            check_icon(f"{where}.{field}", ui.get(field), packed)
 
     skill = openai.get("onboardingSkill")
     if skill is not None:
-        path = PLUGIN / str(skill).removeprefix("./")
-        if not str(skill).startswith("./skills/") or path.name != "SKILL.md" or not path.is_file():
+        ref = packed_ref(skill, packed) if isinstance(skill, str) else None
+        if (ref is None and not str(skill).startswith(("./", "../"))) \
+                or (ref is not None and not re.fullmatch(r"skills/[^/]+/SKILL\.md", ref)):
+            # A ./ path outside the package is check_refs' to report.
             error(f"plugin.json onboardingSkill: {skill!r} is not a packaged skills/*/SKILL.md")
 
     review = openai.get("review") or {}
@@ -317,10 +358,12 @@ def scan_forbidden(paths: list[Path]) -> None:
         for pattern in FORBIDDEN:
             for match in re.finditer(pattern, text, re.I):
                 error(f"{path.relative_to(ROOT)}: forbidden text {match.group(0)!r}")
-        for word in set(re.findall(r"[a-z0-9]+", text.lower())):
-            if hashlib.sha256(word.encode()).hexdigest() in FORBIDDEN_WORD_HASHES:
-                error(f"{path.relative_to(ROOT)}: a brand name the listing must not carry "
-                      f"({word[:2]}...)")
+        words = re.findall(r"[a-z0-9]+", text.lower())
+        terms = set(words) | {f"{a} {b}" for a, b in zip(words, words[1:])}
+        for term in sorted(terms):
+            if hashlib.sha256(term.encode()).hexdigest() in FORBIDDEN_WORD_HASHES:
+                error(f"{path.relative_to(ROOT)}: a term the listing must not use "
+                      f"({term[:2]}...)")
 
 
 def check_submission_doc(manifest: dict) -> None:
@@ -329,7 +372,8 @@ def check_submission_doc(manifest: dict) -> None:
         error("chatgpt-plugin/SUBMISSION.md is missing")
         return
     text = doc.read_text(encoding="utf-8")
-    cases = manifest["extensions"]["com.openai"].get("review", {}).get("test_cases", {})
+    openai = (manifest.get("extensions") or {}).get("com.openai") or {}
+    cases = (openai.get("review") or {}).get("test_cases") or {}
     for kind in ("positive", "negative"):
         for i, case in enumerate(cases.get(kind) or []):
             if case.get("prompt") and case["prompt"] not in text:
@@ -337,29 +381,49 @@ def check_submission_doc(manifest: dict) -> None:
                       "plugin.json; keep the two in step")
 
 
-def fetch(url: str) -> tuple[int, bytes]:
+def fetch(url: str) -> tuple[int | None, bytes, str]:
+    """(HTTP status, body, what happened): status None when no HTTP answer came back."""
     request = urllib.request.Request(url, headers={"User-Agent": "plugin-package-check"})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return response.status, response.read()
+            return response.status, response.read(), f"HTTP {response.status}"
     except urllib.error.HTTPError as exc:
-        return exc.code, b""
+        return exc.code, b"", f"HTTP {exc.code}"
+    except urllib.error.URLError as exc:
+        return None, b"", f"no answer ({exc.reason})"
+    except (TimeoutError, OSError, http.client.HTTPException) as exc:
+        return None, b"", f"no answer ({type(exc).__name__}: {exc})"
 
 
 def check_urls(manifest: dict, config: dict) -> None:
-    ui = manifest["extensions"]["com.openai"]["interface"]
+    openai = (manifest.get("extensions") or {}).get("com.openai") or {}
+    ui = openai.get("interface") or {}
     for field in ("websiteURL", "supportURL", "privacyPolicyURL", "termsOfServiceURL"):
-        status, _ = fetch(ui[field])
-        print(f"  {field:18} {ui[field]}  HTTP {status}")
+        url = ui.get(field)
+        if not isinstance(url, str) or not url:
+            print(f"  {field:18} missing")
+            error(f"{field} is missing from plugin.json; nothing to fetch")
+            continue
+        status, _, outcome = fetch(url)
+        print(f"  {field:18} {url}  {outcome}")
         if status != 200:
-            error(f"{field} {ui[field]} answered HTTP {status}")
-    status, body = fetch(OAUTH_METADATA)
+            error(f"{field} {url}: {outcome}")
+    status, body, outcome = fetch(OAUTH_METADATA)
     if status != 200:
-        error(f"{OAUTH_METADATA} answered HTTP {status}")
+        error(f"{OAUTH_METADATA}: {outcome}")
         return
-    meta = json.loads(body)
-    (server,) = config["mcpServers"].values()
-    auth = server["extensions"]["com.openai"]["auth"]
+    try:
+        meta = json.loads(body)
+    except ValueError:
+        error(f"{OAUTH_METADATA} did not answer JSON")
+        return
+    if not isinstance(meta, dict):
+        error(f"{OAUTH_METADATA} did not answer a JSON object")
+        return
+    servers = list((config.get("mcpServers") or {}).values())
+    if len(servers) != 1 or not isinstance(servers[0], dict):
+        return  # validate_mcp reports it
+    auth = ((servers[0].get("extensions") or {}).get("com.openai") or {}).get("auth") or {}
     for field, key in (("authorizationUrl", "authorization_endpoint"),
                        ("tokenUrl", "token_endpoint"),
                        ("registrationUrl", "registration_endpoint")):
@@ -371,15 +435,24 @@ def check_urls(manifest: dict, config: dict) -> None:
 
 
 def package_files() -> list[Path]:
+    """The regular files that go in the ZIP. A symlink anywhere under the package is an error
+    and is left out, with whatever is under it."""
     files = []
     for name in PACKAGE:
         path = PLUGIN / name
-        if path.is_file():
+        if path.is_symlink():
+            error(f"chatgpt-plugin/{name}: a symlink; the package takes regular files only")
+        elif path.is_file():
             files.append(path)
         elif path.is_dir():
-            files += sorted(p for p in path.rglob("*")
-                            if p.is_file() and not any(part.startswith(".")
-                                                       for part in p.relative_to(PLUGIN).parts))
+            for p in sorted(path.rglob("*")):
+                rel = p.relative_to(PLUGIN)
+                if p.is_symlink():
+                    error(f"chatgpt-plugin/{rel.as_posix()}: a symlink; the package takes "
+                          "regular files only")
+                elif p.is_file() and not any(part.startswith(".") for part in rel.parts) \
+                        and not any((PLUGIN / parent).is_symlink() for parent in rel.parents):
+                    files.append(p)
         else:
             error(f"chatgpt-plugin/{name} is missing")
     return files
@@ -405,12 +478,16 @@ def main() -> int:
                              "(default 14), so they are still in the future during review")
     args = parser.parse_args()
 
+    files = package_files()
+    packed = {path.relative_to(PLUGIN).as_posix() for path in files}
     manifest = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))
     config = json.loads((PLUGIN / "mcp.json").read_text(encoding="utf-8"))
     earliest = dt.date.today() + dt.timedelta(days=args.min_lead_days)
 
-    validate_plugin(manifest, earliest)
+    validate_plugin(manifest, earliest, packed)
     validate_mcp(config)
+    check_refs("plugin.json", manifest, packed)
+    check_refs("mcp.json", config, packed)
     skills = sorted((PLUGIN / "skills").glob("*/SKILL.md"))
     if not skills:
         error("skills/: no SKILL.md")
@@ -419,8 +496,8 @@ def main() -> int:
         for field in ("name", "description"):
             if not fields.get(field):
                 error(f"{skill.relative_to(ROOT)}: YAML header needs {field}")
-    files = package_files()
-    scan_forbidden(files + [PLUGIN / "SUBMISSION.md"])
+    doc = PLUGIN / "SUBMISSION.md"
+    scan_forbidden(files + ([doc] if doc.is_file() else []))
     check_submission_doc(manifest)
     if args.check_urls:
         print("URL checks:")
