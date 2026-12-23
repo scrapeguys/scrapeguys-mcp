@@ -12,11 +12,11 @@ export default {
   description: "Get live room rates for one hotel on one booking site (Agoda, Booking.com, MakeMyTrip, Expedia, Goibibo or Cleartrip) for one stay."
     + " Returns every room type and rate plan the site shows publicly, with meal plan, cancellation terms, tax status, price basis and currency, in `job.result`; `job.result.origin_hotel_name` is the site's own name for the property it priced, so read it to confirm the match."
     + " Name the hotel with **Hotel Name** + **City**, a **Place ID** or an **OTA Hotel ID**."
-    + " A sold-out stay or a hotel the site does not list is an answer (`outcome: no_data`) and is billed."
+    + " A sold-out stay or a hotel the site does not list is an answer (`outcome: no_data`), not a failure."
     + " Use **Get Cheapest Room** when only the cheapest room is needed, and **Compare Google Hotel Prices** to see every site's price at once."
     + " If `done` is `false`, use **Get Job Result** with the returned `job_id` and `job_type`."
     + " [See the documentation](https://scrapeguys.com/docs/agoda)",
-  version: "0.0.2",
+  version: "0.0.1",
   type: "action",
   ai: "optimized",
   annotations: {

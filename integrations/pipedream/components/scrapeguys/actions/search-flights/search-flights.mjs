@@ -19,7 +19,7 @@ export default {
     + " If `done` is `false` the search is still running: use **Get Job Result** with the returned `job_id` and `job_type` instead of searching again."
     + " Use **Check Usage** to see the credits left."
     + " [See the documentation](https://scrapeguys.com/docs/google-flights)",
-  version: "0.0.2",
+  version: "0.0.1",
   type: "action",
   ai: "optimized",
   annotations: {

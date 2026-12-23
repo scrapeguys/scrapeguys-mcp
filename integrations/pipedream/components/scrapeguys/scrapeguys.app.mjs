@@ -22,6 +22,17 @@ import {
   sleep,
 } from "./common/utils.mjs";
 
+// Connection errors that mean the request never reached ScrapeGuys.
+const NOT_SENT_CODES = [
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+];
+const STILL_BEING_CREATED = "ScrapeGuys is still creating a job for an earlier copy of this same request, so it was not submitted again. Do not re-run the step: wait a minute, then look for the job in the account's recent jobs on the dashboard or run Check Usage before searching again.";
+const MAYBE_ACCEPTED = "The search may have been accepted, and billed. Do not re-run the step yet: check the account's recent jobs on the dashboard, or run Check Usage, before searching again.";
+
 // A refused status check that asking again will not fix, as an error that names the job: it
 // was submitted (and may be billed) whatever the check says.
 const pollError = (err, jobType, jobId) => {
@@ -162,11 +173,16 @@ export default {
       const url = jobPath(jobType);
       const idempotencyKey = randomUUID();
       let failures = 0;
+      // Both stay set once seen: after a 409, or an attempt that may have reached ScrapeGuys,
+      // a job may exist under this key, which a re-run of the step would not reuse.
+      let conflict = false;
+      let maybeSent = false;
       for (;;) {
+        let answer;
+        let answered = false;
         let delayMs;
-        let conflict = false;
         try {
-          return await this._makeRequest({
+          answer = await this._makeRequest({
             $,
             method: "POST",
             url,
@@ -176,28 +192,39 @@ export default {
             data,
             deadline,
           });
+          answered = true;
         } catch (err) {
           const status = err.response?.status;
+          let retry = false;
           if (status === 409) {
             // The first copy of this request is still being created.
             conflict = true;
+            retry = true;
             delayMs = Math.min(retryAfterMs(err, 1000), MAX_CONFLICT_DELAY_MS);
           } else if (!status || status === 429 || status >= 500) {
             // No answer (a network error or a timeout), the rate limit, or a server error.
+            if (!status && !NOT_SENT_CODES.includes(err.code)) maybeSent = true;
             failures += 1;
-            if (failures >= SUBMIT_ATTEMPTS) throw err;
+            retry = failures < SUBMIT_ATTEMPTS;
             delayMs = status === 429
               ? retryAfterMs(err, 60000)
               : failures * 1000;
-          } else {
+          }
+          if (!retry || deadline - Date.now() - delayMs < MIN_REQUEST_MS) {
+            if (conflict) throw new Error(STILL_BEING_CREATED, {
+              cause: err,
+            });
+            if (maybeSent) throw new Error(`${MAYBE_ACCEPTED} The last attempt failed with: ${err.message}`, {
+              cause: err,
+            });
             throw err;
           }
-          if (deadline - Date.now() - delayMs < MIN_REQUEST_MS) {
-            if (conflict) {
-              throw new Error("ScrapeGuys is still creating a job for an earlier copy of this same request, so it was not submitted again. Do not re-run the step: wait a minute, then look for the job in the account's recent jobs or run Check Usage before searching again.");
-            }
-            throw err;
+        }
+        if (answered) {
+          if (!answer?.job_id) {
+            throw new Error(`ScrapeGuys answered the submit without a job ID. ${MAYBE_ACCEPTED}`);
           }
+          return answer;
         }
         await sleep(delayMs);
       }

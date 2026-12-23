@@ -14,7 +14,7 @@ export default {
     + " Use it for \"where is this hotel cheapest\"; use **Get Hotel Rates** for one site's full room matrix."
     + " If `done` is `false`, use **Get Job Result** with the returned `job_id` and `job_type`."
     + " [See the documentation](https://scrapeguys.com/docs/google-hotels)",
-  version: "0.0.2",
+  version: "0.0.1",
   type: "action",
   ai: "optimized",
   annotations: {

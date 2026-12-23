@@ -82,7 +82,7 @@ Details in [`pipedream/README.md`](pipedream/README.md).
    workflow with a connected ScrapeGuys account.
 8. **Open the pull request** against `master` (https://github.com/PipedreamHQ/pipedream/compare),
    tick "already integrated" with a link to the app request, and note that every component is
-   `0.0.2`.
+   `0.0.1`.
 9. **Answer the review.** CodeRabbit reviews automatically: reply to each comment (Pipedream
    asks contributors not to mark them resolved) and push fixes; then a Pipedream reviewer
    merges. The actions then go live at https://pipedream.com/apps/scrapeguys.

@@ -298,7 +298,7 @@ def _slow_timeout(api: FakeApi):
 async def test_submit_retries_stay_within_one_deadline(context, api: FakeApi, max_wait):
     api.add_rule("POST", FLIGHT_SUBMIT, _slow_timeout(api))
 
-    with pytest.raises(NetworkTransportError):
+    with pytest.raises(ToolExecutionError) as err:
         await search_flights(
             context,
             origin="DEL",
@@ -306,6 +306,11 @@ async def test_submit_retries_stay_within_one_deadline(context, api: FakeApi, ma
             departure_date="2027-03-15",
             max_wait_seconds=max_wait,
         )
+
+    # A read timeout may come after the request reached the server: say so, and do not ask
+    # for a retry, which would send a new key.
+    assert err.value.can_retry is False
+    assert "may have accepted" in str(err.value)
 
     budget = max(max_wait, MIN_CALL_SECONDS)
     # Three 20-second attempts and their sleeps would take 63 seconds; the call ends on time.
@@ -371,6 +376,53 @@ async def test_lasting_conflict_is_not_retryable_and_says_not_to_resubmit(contex
     assert api.now <= MAX_WAIT_SECONDS
 
 
+@pytest.mark.parametrize("then", ["timeout", "503"])
+async def test_conflict_stays_non_retryable_after_a_later_error(context, api: FakeApi, then):
+    api.add("POST", FLIGHT_SUBMIT, 409, {"detail": "in progress"}, headers={"Retry-After": "1"})
+    if then == "timeout":
+        api.add_rule("POST", FLIGHT_SUBMIT, _slow_timeout(api))
+    else:
+        api.add("POST", FLIGHT_SUBMIT, 503, {"detail": "busy"})
+
+    with pytest.raises(ToolExecutionError) as err:
+        await search_flights(context, origin="DEL", destination="BOM", departure_date="2027-03-15")
+
+    assert err.value.can_retry is False
+    assert "Do not resubmit" in str(err.value)
+    posts = [r for r in api.requests if r.method == "POST"]
+    assert len(posts) >= 2
+    assert len({p.headers["Idempotency-Key"] for p in posts}) == 1
+
+
+async def test_a_read_timeout_then_a_503_still_says_it_may_have_been_accepted(
+    context, api: FakeApi
+):
+    api.add_error("POST", FLIGHT_SUBMIT, httpx.ReadTimeout("timed out"))
+    api.add("POST", FLIGHT_SUBMIT, 503, {"detail": "busy"})
+
+    with pytest.raises(ToolExecutionError) as err:
+        await search_flights(context, origin="DEL", destination="BOM", departure_date="2027-03-15")
+
+    assert err.value.can_retry is False
+    assert "may have accepted" in str(err.value)
+    assert "check_usage" in str(err.value)
+    assert len(api.requests) == 3
+
+
+async def test_accepted_submit_with_an_unreadable_body(context, api: FakeApi):
+    def html(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(202, text="<html>accepted</html>")
+
+    api.add_rule("POST", FLIGHT_SUBMIT, html)
+
+    with pytest.raises(UpstreamError) as err:
+        await search_flights(context, origin="DEL", destination="BOM", departure_date="2027-03-15")
+
+    assert err.value.can_retry is False
+    assert "may have been accepted" in str(err.value)
+    assert len(api.requests) == 1
+
+
 # --- a failed status check after an accepted submit keeps the job_id -----------------------
 
 
@@ -421,6 +473,19 @@ async def test_poll_timeout_returns_the_job_id(context, api: FakeApi):
     assert api.now <= MAX_WAIT_SECONDS
     for index, started in enumerate(api.started_at):
         assert api.read_timeout(index) <= MAX_WAIT_SECONDS - started
+
+
+async def test_undecodable_poll_answer_keeps_the_job_id(context, api: FakeApi):
+    api.add("POST", FLIGHT_SUBMIT, 202, ACCEPTED)
+    api.add_error("GET", FLIGHT_POLL, httpx.DecodingError("bad gzip"))
+
+    out = await search_flights(
+        context, origin="DEL", destination="BOM", departure_date="2027-03-15"
+    )
+
+    assert out["done"] is False
+    assert out["job_id"] == JOB_ID
+    assert "HTTP 502" in out["note"]
 
 
 async def test_poll_404_names_the_job_id(context, api: FakeApi):

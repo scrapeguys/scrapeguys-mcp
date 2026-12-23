@@ -234,6 +234,38 @@ def _out_of_time() -> NetworkTransportError:
     )
 
 
+def _undecodable() -> UpstreamError:
+    return UpstreamError("ScrapeGuys sent an answer that could not be decoded.", status_code=502)
+
+
+def _may_have_been_sent(exc: Exception) -> bool:
+    """Could the request behind this error have reached ScrapeGuys? Not when the connection
+    was never made, or the deadline passed before it started; otherwise it could have."""
+    cause = exc.__cause__
+    if cause is None:
+        return False
+    return not isinstance(cause, httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout)
+
+
+# Neither error below is retryable: a tool retry would send a new Idempotency-Key, and the
+# request that holds the old one may have created (and billed) a job, or may still create one.
+def _still_being_created() -> ToolExecutionError:
+    return ToolExecutionError(
+        "ScrapeGuys is still creating a job for a request with these parameters (an earlier "
+        "copy of this same request), so this one was not submitted again. Do not resubmit: "
+        "wait a minute, then look for the job in the account's recent jobs on the dashboard "
+        "or check its usage (check_usage) before searching again."
+    )
+
+
+def _maybe_accepted(what: str) -> ToolExecutionError:
+    return ToolExecutionError(
+        f"ScrapeGuys may have accepted this search: {what}. Do not resubmit yet: check the "
+        "account's recent jobs on the dashboard, or its usage (check_usage), before searching "
+        "again, or the search may be run and billed twice."
+    )
+
+
 def _failed_check(exc: Exception) -> str:
     """A short description of a status check that failed, for the still-running answer."""
     if isinstance(exc, UpstreamError):
@@ -324,6 +356,8 @@ class ScrapeGuysClient:
                 return await self._http.request(method, path, **kwargs)
             except httpx.TransportError as exc:
                 raise _transport_error(exc) from exc
+            except httpx.DecodingError as exc:
+                raise _undecodable() from exc
         remaining = deadline - _now()
         if remaining <= 0:
             raise _out_of_time()
@@ -338,6 +372,8 @@ class ScrapeGuysClient:
             )
         except httpx.TransportError as exc:
             raise _transport_error(exc) from exc
+        except httpx.DecodingError as exc:
+            raise _undecodable() from exc
         except asyncio.TimeoutError as exc:
             raise _out_of_time() from exc
 
@@ -347,16 +383,21 @@ class ScrapeGuysClient:
         """Submit one job, by ``deadline`` (default: MIN_CALL_SECONDS from now).
 
         Every attempt sends the same Idempotency-Key, so the job is created (and billed) at
-        most once. A network error or a 5xx is retried up to SUBMIT_ATTEMPTS times; a 409 (the
+        most once. A network error or a 5xx gets up to SUBMIT_ATTEMPTS attempts; a 409 (the
         first copy of this request is still being created) is retried until the deadline.
-        Nothing is retried once less than MIN_REQUEST_SECONDS would be left for the attempt."""
+        Nothing is retried once less than MIN_REQUEST_SECONDS would be left for the attempt.
+        Once a 409 was seen, or an attempt may have reached ScrapeGuys without an answer, the
+        submit ends in a non-retryable error that says not to resubmit: a job may exist."""
         if deadline is None:
             deadline = _now() + MIN_CALL_SECONDS
         headers = {"Idempotency-Key": str(uuid.uuid4())}
         path = SUBMIT_PATHS[job_type]
         failures = 0
         last_error: Exception | None = None
+        # Both stay set once seen: after a 409, or an attempt that may have reached the server,
+        # a job may exist under this key, so the submit must not end in a retryable error.
         conflict = False
+        maybe_sent = False
         delay = 0.0
         while True:
             if last_error is not None:
@@ -367,8 +408,12 @@ class ScrapeGuysClient:
                 response = await self._request(
                     "POST", path, deadline=deadline, json=body, headers=headers
                 )
-            except NetworkTransportError as exc:
-                last_error, conflict = exc, False
+            except (NetworkTransportError, UpstreamError) as exc:
+                # No answer, or one that could not be decoded.
+                last_error = exc
+                maybe_sent = (
+                    maybe_sent or isinstance(exc, UpstreamError) or _may_have_been_sent(exc)
+                )
                 failures += 1
                 if failures >= SUBMIT_ATTEMPTS:
                     break
@@ -379,34 +424,42 @@ class ScrapeGuysClient:
                 delay = min(_retry_after_ms(response, 1) / 1000, MAX_CONFLICT_DELAY_SECONDS)
                 continue
             if response.status_code >= 500:
-                last_error, conflict = (
-                    UpstreamError(
-                        f"ScrapeGuys answered HTTP {response.status_code}: {_detail(response)}",
-                        status_code=response.status_code,
-                    ),
-                    False,
+                last_error = UpstreamError(
+                    f"ScrapeGuys answered HTTP {response.status_code}: {_detail(response)}",
+                    status_code=response.status_code,
                 )
                 failures += 1
                 if failures >= SUBMIT_ATTEMPTS:
                     break
                 delay = float(failures)
                 continue
+            if not response.is_success and (conflict or maybe_sent):
+                # An earlier attempt may have created the job; this refusal does not say
+                # it did not.
+                break
             raise_for_response(response)
-            data = response.json()
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
             if not isinstance(data, dict) or not data.get("job_id"):
-                raise UpstreamError(
-                    "ScrapeGuys accepted the request but returned no job_id.", status_code=502
+                error = UpstreamError(
+                    "ScrapeGuys accepted the request but its answer had no readable job_id, "
+                    "so the search may have been accepted. Do not resubmit yet: check the "
+                    "account's recent jobs on the dashboard, or its usage (check_usage), before "
+                    "searching again.",
+                    status_code=502,
                 )
+                error.can_retry = False  # a retry would send a new key, and may bill twice
+                raise error
             return data
         if conflict:
-            # Not retryable: a tool retry would send a new Idempotency-Key, and the copy of
-            # this request that holds the old one may still create (and bill) a job.
-            raise ToolExecutionError(
-                "ScrapeGuys is still creating a job for a request with these parameters (an "
-                "earlier copy of this same request), so this one was not submitted again. Do "
-                "not resubmit: wait a minute, then look for the job in the account's recent "
-                "jobs or check its usage (check_usage) before searching again."
-            )
+            raise _still_being_created() from last_error
+        if maybe_sent:
+            raise _maybe_accepted(
+                "an attempt to submit it got no answer (or one that could not be read), and "
+                "it may have reached ScrapeGuys before the connection failed"
+            ) from last_error
         if last_error is None:  # the deadline had already passed
             raise _out_of_time()
         raise last_error

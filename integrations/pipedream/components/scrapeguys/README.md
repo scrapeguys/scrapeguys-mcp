@@ -17,7 +17,7 @@ Create a free ScrapeGuys account at [scrapeguys.com](https://scrapeguys.com) (1,
 # Troubleshooting
 
 - **The action returned `done: false`.** The scrape was still running when the wait ended. Run **Get Job Result** with the returned `job_id` and `job_type`; it is free. Do not run the search again, which would be billed again. To wait longer in one step, raise the workflow's timeout and **Max Wait Seconds** together.
-- **`outcome: no_data`.** The source had nothing matching (a sold-out stay, a hotel the booking site does not list, a route with no flights). It is an answer and is billed.
-- **`failed` with a `failure_reason`.** `timeout` and `server_error` are worth a new search; `validation_error` needs a different request. A `validation_error` failure can be billed too: a job is billed when it succeeded or failed with an answer about the request (`error_category` `not_matched`, `not_bookable`, `invalid_input`, `invalid_search`, `fare_unavailable` or `pan_required`).
+- **`outcome: no_data`.** The source had nothing matching (a sold-out stay, a hotel the booking site does not list, a route with no flights). It is an answer, not a failure; see [pricing](https://scrapeguys.com/pricing) for what it is charged.
+- **`failed` with a `failure_reason`.** `timeout` and `server_error` are worth a new search; `validation_error` needs a different request. On a credit plan, a call that fails uses no credits; see [pricing](https://scrapeguys.com/pricing).
 - **HTTP 402.** The account is out of credits. Nothing was submitted or charged. Run **Check Usage** to see the balance.
 - **HTTP 429.** A limit was reached: the per-minute rate limit, or the account's daily or monthly quota. The error message says which. A per-minute limit clears within a minute; a daily quota resets at midnight UTC and a monthly one with the next billing period. Run **Check Usage** to see the account's limits.
