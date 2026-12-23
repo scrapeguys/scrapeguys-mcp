@@ -1,0 +1,110 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "scrapeguys",
+  "version": "1.0.0",
+  "description": "Live flight fares, hotel rates, travel data and any web page, for your AI agent.",
+  "author": {
+    "name": "Sociai Technologies Private Limited",
+    "url": "https://scrapeguys.com"
+  },
+  "homepage": "https://scrapeguys.com/docs/mcp",
+  "repository": "https://github.com/scrapeguys/scrapeguys-mcp",
+  "keywords": [
+    "scrapeguys",
+    "web-scraping",
+    "flights",
+    "hotels",
+    "travel",
+    "prices"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "ScrapeGuys",
+        "shortDescription": "Live travel prices for agents",
+        "longDescription": "Hosted MCP server for the ScrapeGuys managed web-scraping API. AI agents get live flight prices (Google Flights, MakeMyTrip, Cleartrip, Paytm, ixigo, Goibibo), hotel rates from major OTAs and hotel brand sites, and e-commerce data as clean JSON - no scrapers or proxies to manage. It also compares one hotel's prices across booking sites on Google Hotels, and returns any public web page as clean text or extracted fields. Every request runs a live scrape on your ScrapeGuys account and uses credits on it. ScrapeGuys only reads public prices and pages: it never books, buys or changes anything on a site.",
+        "developerName": "Sociai Technologies Private Limited",
+        "category": "Travel",
+        "capabilities": [
+          "Flight fares by route and date",
+          "Fare families for one flight",
+          "Hotel room rates on an OTA",
+          "Google Hotels price comparison",
+          "Hotels in a destination on Booking.com",
+          "Any public web page as text"
+        ],
+        "websiteURL": "https://scrapeguys.com",
+        "supportURL": "https://scrapeguys.com/contact",
+        "privacyPolicyURL": "https://scrapeguys.com/privacy",
+        "termsOfServiceURL": "https://scrapeguys.com/terms",
+        "defaultPrompt": [
+          "Cheapest Delhi to Mumbai flights next Friday across all sites",
+          "Compare Taj Mahal Palace Mumbai prices on Google Hotels for next Saturday night",
+          "List hotels in Goa on Booking.com for next weekend under ₹8,000 a night"
+        ],
+        "brandColor": "#0A66A8",
+        "brandColorDark": "#4CC9FF",
+        "composerIcon": "./assets/icon.png",
+        "composerIconDark": "./assets/icon-dark.png",
+        "logo": "./assets/logo.png",
+        "logoDark": "./assets/logo-dark.png"
+      },
+      "onboardingSkill": "./skills/get-started/SKILL.md",
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Flight search: live one-way fares on one route and date from one site.",
+              "prompt": "Find the cheapest Delhi to Mumbai flights on 15 March 2027 on MakeMyTrip.",
+              "tools_triggered": "search_flights",
+              "expected_behavior": "Calls search_flights with origin DEL, destination BOM, departure_date 2027-03-15 and source makemytrip (get_pending_result only if the search is still running). Lists the itineraries found, cheapest first, each with airline, flight numbers, departure and arrival times, stops and price in INR. Prices are the live ones returned by the tool, none invented."
+            },
+            {
+              "description": "Fare families: the fare families sold on one flight from a search.",
+              "prompt": "Search Delhi to Mumbai flights on 15 March 2027 on MakeMyTrip, then show the fare families for the cheapest one.",
+              "tools_triggered": "search_flights, get_fare_families",
+              "expected_behavior": "Calls search_flights, takes the fare_ref of the cheapest itinerary and calls get_fare_families with it. Lists that flight's fare families (for example Saver, Flexi) with each family's price and the baggage, change and cancellation terms the site returns."
+            },
+            {
+              "description": "Hotel rates: one named hotel on one OTA for one stay.",
+              "prompt": "Get room rates for The Leela Palace New Delhi on MakeMyTrip for 12-13 March 2027.",
+              "tools_triggered": "get_hotel_rates",
+              "expected_behavior": "Calls get_hotel_rates with the hotel name and city, check_in 2027-03-12, check_out 2027-03-13 and ota makemytrip. Lists the room types and rate plans with meal plan, cancellation terms, price per night, currency and whether taxes are included, and names the cheapest rate with taxes and fees."
+            },
+            {
+              "description": "Google Hotels comparison: each booking site's price for one hotel, found by name and city.",
+              "prompt": "Compare prices for the Taj Mahal Palace, Mumbai on Google Hotels for 12-13 March 2027.",
+              "tools_triggered": "get_google_hotel_prices",
+              "expected_behavior": "Calls get_google_hotel_prices with hotel_name, city Mumbai, check_in 2027-03-12 and check_out 2027-03-13. Names the hotel Google matched and lists each booking site's price per night, cheapest first, with currency and tax status. Mentions any match-confidence warning the tool returns."
+            },
+            {
+              "description": "Destination search: hotels in a destination on Booking.com for one stay, filtered by a budget.",
+              "prompt": "List hotels in Goa on Booking.com for 19-21 March 2027 under ₹8,000 a night.",
+              "tools_triggered": "search_destination",
+              "expected_behavior": "Calls search_destination with destination Goa, check_in 2027-03-19, check_out 2027-03-21 and max_price 8000. Lists hotels at or under INR 8,000 per room per night before taxes, cheapest first, with name, price, star rating and review score where returned, and says prices are before taxes. If the tool returns complete=false, says the list is not every hotel in Goa."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Past travel date. The search is refused with a validation error (the departure date cannot be in the past), or the assistant asks for a future date without calling a tool. No fares are shown or invented.",
+              "prompt": "Find flights from Delhi to Mumbai on 10 March 2025."
+            },
+            {
+              "description": "A hotel that does not exist. The tool reports that no hotel was matched, or that the match is a different hotel with low confidence. The assistant says the hotel was not found and shows no prices for it.",
+              "prompt": "Compare Google Hotels prices for the Grand Zorbleton Moonbay Palace, Mumbai for 12-13 March 2027."
+            },
+            {
+              "description": "Booking request. ScrapeGuys only fetches prices: it has no booking or payment tool. The assistant may show the fare, but says it cannot book and points the user to the airline or travel site. It never claims a booking was made.",
+              "prompt": "Book the cheapest Delhi to Mumbai flight on 15 March 2027 for me."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "ScrapeGuys reads public prices and pages. It does not sell products, take payments or book travel."
+      },
+      "publication": {
+        "release_notes": "Initial release"
+      }
+    }
+  }
+}
