@@ -46,6 +46,10 @@ REQUEST_TIMEOUT = httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT
 MIN_CALL_SECONDS = 10.0
 # No request (a submit retry or a poll) is started with less time than this left.
 MIN_REQUEST_SECONDS = 1.0
+# The hard cut-off of a request comes this long after its httpx timeouts, so that httpx's own
+# timeout (which says whether the connection was ever made) fires first when it can. A call
+# can end at most this long after its deadline.
+CUTOFF_GRACE_SECONDS = 0.25
 # A submit is retried with the same Idempotency-Key, so a retry never creates a second job:
 # up to this many attempts after a network error or a 5xx, and for as long as the deadline
 # allows after a 409 (the first copy of the request is still being created).
@@ -240,7 +244,8 @@ def _undecodable() -> UpstreamError:
 
 def _may_have_been_sent(exc: Exception) -> bool:
     """Could the request behind this error have reached ScrapeGuys? Not when the connection
-    was never made, or the deadline passed before it started; otherwise it could have."""
+    was never made, the deadline passed before it started, or it was cut off before it
+    started going out (``_request`` leaves no cause then); otherwise it could have."""
     cause = exc.__cause__
     if cause is None:
         return False
@@ -365,17 +370,30 @@ class ScrapeGuysClient:
             min(REQUEST_TIMEOUT_SECONDS, remaining),
             connect=min(CONNECT_TIMEOUT_SECONDS, remaining),
         )
+        # Whether the request started going out, from httpx's trace events: a cut-off before
+        # that means ScrapeGuys never saw it.
+        sending = False
+
+        async def trace(event_name: str, info: dict[str, Any]) -> None:
+            nonlocal sending
+            if ".send_request" in event_name:
+                sending = True
+
+        extensions = {**kwargs.pop("extensions", {}), "trace": trace}
         try:
             # httpx's timeouts apply per phase (connect, write, read); wait_for caps the total.
             return await asyncio.wait_for(
-                self._http.request(method, path, timeout=timeout, **kwargs), timeout=remaining
+                self._http.request(method, path, timeout=timeout, extensions=extensions, **kwargs),
+                timeout=remaining + CUTOFF_GRACE_SECONDS,
             )
         except httpx.TransportError as exc:
             raise _transport_error(exc) from exc
         except httpx.DecodingError as exc:
             raise _undecodable() from exc
         except asyncio.TimeoutError as exc:
-            raise _out_of_time() from exc
+            if sending:
+                raise _out_of_time() from exc  # it may have reached ScrapeGuys
+            raise _out_of_time() from None  # it never went out
 
     async def submit(
         self, job_type: JobType, body: dict[str, Any], *, deadline: float | None = None
@@ -549,5 +567,10 @@ class ScrapeGuysClient:
     async def usage(self, days: int) -> dict[str, Any]:
         response = await self._request("GET", USAGE_PATH, params={"days": days})
         raise_for_response(response)
-        data: dict[str, Any] = response.json()
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise UpstreamError("ScrapeGuys returned an unexpected usage answer.", status_code=502)
         return data

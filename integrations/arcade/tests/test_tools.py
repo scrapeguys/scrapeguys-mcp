@@ -1,5 +1,7 @@
 """Unit tests for the ScrapeGuys Arcade tools, against a mocked HTTP API."""
 
+import asyncio
+import time
 from unittest.mock import MagicMock
 
 import httpx
@@ -22,7 +24,12 @@ from scrapeguys import (
     get_job_result,
     search_flights,
 )
-from scrapeguys.client import MAX_WAIT_SECONDS, MIN_CALL_SECONDS
+from scrapeguys.client import (
+    MAX_WAIT_SECONDS,
+    MIN_CALL_SECONDS,
+    JobType,
+    ScrapeGuysClient,
+)
 from tests.conftest import JOB_ID, TEST_KEY, FakeApi
 
 FLIGHT_SUBMIT = "/api/v1/flight-scraper/scrape/"
@@ -337,6 +344,58 @@ async def test_a_slow_submit_leaves_less_time_for_polling(context, api: FakeApi)
     assert api.now <= MAX_WAIT_SECONDS
     for index, started in enumerate(api.started_at):
         assert api.read_timeout(index) <= MAX_WAIT_SECONDS - started
+
+
+# Real-time tests of the hard cut-off: the transports below sleep on the real clock, and
+# never reach the network.
+
+
+class _UnreachableHost(httpx.AsyncBaseTransport):
+    """SYNs dropped: nothing is sent, and the connect timeout fires (a little late, as it
+    can for real)."""
+
+    def __init__(self) -> None:
+        self.attempts = 0
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.attempts += 1
+        await asyncio.sleep(float(request.extensions["timeout"]["connect"]) + 0.1)
+        raise httpx.ConnectTimeout("connect timed out", request=request)
+
+
+class _SentThenSilent(httpx.AsyncBaseTransport):
+    """The request goes out, then no answer ever comes."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        trace = request.extensions["trace"]
+        await trace("http11.send_request_headers.started", {"request": request})
+        await asyncio.sleep(3600)
+        raise AssertionError("cut off before this")
+
+
+async def test_unreachable_host_is_a_retryable_network_error():
+    transport = _UnreachableHost()
+    started = time.monotonic()
+    async with ScrapeGuysClient(TEST_KEY, transport=transport) as client:
+        with pytest.raises(NetworkTransportError) as err:
+            await client.submit(JobType.FLIGHT_SEARCH, {}, deadline=time.monotonic() + 3)
+
+    # Nothing was sent, so this is not "may have accepted": a retry is safe.
+    assert err.value.can_retry is True
+    assert "may have accepted" not in str(err.value)
+    assert transport.attempts == 1
+    assert time.monotonic() - started < 3 + 0.5
+
+
+async def test_a_request_cut_off_after_it_was_sent_may_have_been_accepted():
+    started = time.monotonic()
+    async with ScrapeGuysClient(TEST_KEY, transport=_SentThenSilent()) as client:
+        with pytest.raises(ToolExecutionError) as err:
+            await client.submit(JobType.FLIGHT_SEARCH, {}, deadline=time.monotonic() + 1)
+
+    assert err.value.can_retry is False
+    assert "may have accepted" in str(err.value)
+    assert time.monotonic() - started < 1 + 0.5
 
 
 # --- 409: the first copy of the request is still being created ----------------------------
@@ -675,6 +734,18 @@ async def test_get_job_result_unknown_job(context, api: FakeApi):
         await get_job_result(context, job_id=JOB_ID, job_type="google_hotel_prices")
 
     assert err.value.status_code == 404
+
+
+async def test_check_usage_with_an_unreadable_answer(context, api: FakeApi):
+    def html(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>oops</html>")
+
+    api.add_rule("GET", USAGE, html)
+
+    with pytest.raises(UpstreamError) as err:
+        await check_usage(context)
+
+    assert err.value.status_code == 502
 
 
 async def test_check_usage_clamps_days(context, api: FakeApi):

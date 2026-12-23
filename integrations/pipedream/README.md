@@ -45,10 +45,11 @@ attempt with the same `Idempotency-Key`, so these retries never create a second 
 lasts one run of the step: re-running the step, or a workflow retry, sends a new key and so
 submits (and bills) a new job. When a job may already exist (the 409 persists, or an attempt
 got no answer after the request may have reached ScrapeGuys), the error says so and asks you
-to check the account's recent jobs or run **Check Usage** before running the search again. Once the job is accepted, a status check that gets no answer, a 429 or a 5xx
-is tried again within the deadline; if it still fails, the action returns `done: false` with
-the `job_id` and a `note` instead of an error, so the job can still be collected. A 401, 403 or
-404 on a status check is an error that names the job.
+to check the account's recent jobs or run **Check Usage** before running the search again.
+Once the job is accepted, a status check that gets no answer, a 429 or a 5xx is tried again
+within the deadline; if it still fails, the action returns `done: false` with the `job_id` and
+a `note` instead of an error, so the job can still be collected. A 401, 403 or 404 on a status
+check is an error that names the job.
 
 ## Assumptions to confirm when Pipedream registers the app
 
